@@ -26,6 +26,7 @@ final class QuickSwitchPanel: NSObject, NSWindowDelegate {
         self.panel = panel
         let view = CommandPaletteView(
             model: model,
+            hostPanel: panel,
             initialQuery: query,
             onDismiss: { [weak self] in self?.close() }
         )
@@ -50,6 +51,7 @@ final class QuickSwitchPanel: NSObject, NSWindowDelegate {
         let owner = panel.parent
         owner?.removeChildWindow(panel)
         panel.orderOut(nil)
+        panel.contentViewController = nil
         owner?.makeKey()
     }
 
@@ -101,11 +103,16 @@ private struct PaletteEntry: Identifiable {
 
 private struct CommandPaletteView: View {
     @Bindable var model: AppModel
+    weak var hostPanel: NSPanel?
     var initialQuery: String
     var onDismiss: () -> Void
 
     @State private var query = ""
     @State private var selectedIndex = 0
+    @State private var keyboardScrollTrigger = 0
+    @State private var ignoreHoverUntilPointerMoves = false
+    @State private var keyMonitor: Any?
+    @State private var mouseMonitor: Any?
     @FocusState private var searchFocused: Bool
     @Namespace private var rowNamespace
     @Environment(\.colorScheme) private var colorScheme
@@ -440,8 +447,8 @@ private struct CommandPaletteView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(spacing: 2) {
                             ForEach(Array(filtered.enumerated()), id: \.element.id) { index, entry in
                                 row(entry, index: index, isSelected: index == selectedIndex)
                                     .id(entry.id)
@@ -449,9 +456,23 @@ private struct CommandPaletteView: View {
                         }
                         .padding(Space.s)
                     }
-                    .onChange(of: selectedIndex) { _, newIdx in
-                        if filtered.indices.contains(newIdx) {
-                            proxy.scrollTo(filtered[newIdx].id, anchor: .center)
+                    .onChange(of: keyboardScrollTrigger) { _, _ in
+                        guard filtered.indices.contains(selectedIndex) else { return }
+                        let targetID = filtered[selectedIndex].id
+                        let anchor: UnitPoint? = selectedIndex == 0
+                            ? .top
+                            : (selectedIndex == filtered.count - 1 ? .bottom : nil)
+                        if reduceMotion {
+                            proxy.scrollTo(targetID, anchor: anchor)
+                        } else {
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                proxy.scrollTo(targetID, anchor: anchor)
+                            }
+                        }
+                    }
+                    .onChange(of: query) { _, _ in
+                        if let first = filtered.first {
+                            proxy.scrollTo(first.id, anchor: .top)
                         }
                     }
                 }
@@ -497,22 +518,15 @@ private struct CommandPaletteView: View {
         .onAppear {
             query = initialQuery
             selectedIndex = 0
+            ignoreHoverUntilPointerMoves = false
             searchFocused = true
+            installEventMonitors()
+        }
+        .onDisappear {
+            removeEventMonitors()
         }
         .onChange(of: query) { _, _ in
             selectedIndex = 0
-        }
-        .onKeyPress(.upArrow) {
-            moveSelection(-1)
-            return .handled
-        }
-        .onKeyPress(.downArrow) {
-            moveSelection(1)
-            return .handled
-        }
-        .onKeyPress(.escape) {
-            onDismiss()
-            return .handled
         }
         .onExitCommand(perform: onDismiss)
     }
@@ -579,10 +593,9 @@ private struct CommandPaletteView: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            if inside && selectedIndex != index {
-                withAnimation(SpeclyTactileMotion.resolve(SpeclyTactileMotion.snappy, reduceMotion: reduceMotion)) {
-                    selectedIndex = index
-                }
+            guard inside, !ignoreHoverUntilPointerMoves, selectedIndex != index else { return }
+            withAnimation(SpeclyTactileMotion.resolve(SpeclyTactileMotion.snappy, reduceMotion: reduceMotion)) {
+                selectedIndex = index
             }
         }
     }
@@ -604,12 +617,78 @@ private struct CommandPaletteView: View {
         }
     }
 
-    private func moveSelection(_ delta: Int) {
-        guard !filtered.isEmpty else { return }
-        SpeclyHaptics.alignment()
-        withAnimation(SpeclyTactileMotion.resolve(SpeclyTactileMotion.snappy, reduceMotion: reduceMotion)) {
-            selectedIndex = (selectedIndex + delta + filtered.count) % filtered.count
+    private func installEventMonitors() {
+        removeEventMonitors()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let hostPanel, hostPanel.isVisible, event.window === hostPanel else {
+                return event
+            }
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            switch event.keyCode {
+            case 125: // Down arrow
+                moveSelection(1, isRepeat: event.isARepeat)
+                return nil
+            case 126: // Up arrow
+                moveSelection(-1, isRepeat: event.isARepeat)
+                return nil
+            case 53: // Escape
+                onDismiss()
+                return nil
+            case 36, 76: // Return / Numpad Enter
+                if mods.isEmpty {
+                    executeSelected()
+                    return nil
+                }
+            default:
+                // Ctrl+N / Ctrl+P navigation parity
+                if mods == .control {
+                    let chars = event.charactersIgnoringModifiers?.lowercased()
+                    if chars == "n" {
+                        moveSelection(1, isRepeat: event.isARepeat)
+                        return nil
+                    }
+                    if chars == "p" {
+                        moveSelection(-1, isRepeat: event.isARepeat)
+                        return nil
+                    }
+                }
+            }
+            return event
         }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+            if ignoreHoverUntilPointerMoves {
+                ignoreHoverUntilPointerMoves = false
+            }
+            return event
+        }
+    }
+
+    private func removeEventMonitors() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        }
+    }
+
+    private func moveSelection(_ delta: Int, isRepeat: Bool = false) {
+        guard !filtered.isEmpty else { return }
+        ignoreHoverUntilPointerMoves = true
+        if !isRepeat {
+            SpeclyHaptics.alignment()
+        }
+        let next = (selectedIndex + delta + filtered.count) % filtered.count
+        if isRepeat || reduceMotion {
+            selectedIndex = next
+        } else {
+            withAnimation(SpeclyTactileMotion.snappy) {
+                selectedIndex = next
+            }
+        }
+        keyboardScrollTrigger += 1
     }
 
     private func executeSelected() {
