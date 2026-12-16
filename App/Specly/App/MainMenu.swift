@@ -4,12 +4,15 @@ import AppKit
 /// `MainWindowController` through the responder chain.
 @MainActor
 enum MainMenu {
+    private static var shortcutMenuItems: [AppSettings.ShortcutAction: NSMenuItem] = [:]
+
     static func build(target: AppDelegate) -> NSMenu {
+        shortcutMenuItems = [:]
         let main = NSMenu()
         main.addItem(submenu(appMenu(target)))
         main.addItem(submenu(fileMenu(target)))
         main.addItem(submenu(editMenu()))
-        main.addItem(submenu(requestMenu(includePrototype: target.model.mode == .mock)))
+        main.addItem(submenu(requestMenu(includePrototype: target.model.mode == .mock, target: target)))
         main.addItem(submenu(viewMenu(target)))
         let window = windowMenu()
         main.addItem(submenu(window))
@@ -18,7 +21,26 @@ enum MainMenu {
         help.addItem(item("Show Welcome Tour", #selector(AppDelegate.showOnboarding(_:)), target: target))
         main.addItem(submenu(help))
         NSApp.helpMenu = help
+        applyCustomShortcuts()
         return main
+    }
+
+    static func applyCustomShortcuts() {
+        let settings = AppSettings.shared
+        for (action, menuItem) in shortcutMenuItems {
+            if let custom = settings.shortcut(for: action) {
+                menuItem.keyEquivalent = custom.menuKeyEquivalent
+                menuItem.keyEquivalentModifierMask = custom.modifiers
+            } else {
+                menuItem.keyEquivalent = ""
+                menuItem.keyEquivalentModifierMask = []
+            }
+        }
+    }
+
+    private static func register(_ item: NSMenuItem, for action: AppSettings.ShortcutAction) -> NSMenuItem {
+        shortcutMenuItems[action] = item
+        return item
     }
 
     private static func submenu(_ menu: NSMenu) -> NSMenuItem {
@@ -64,7 +86,7 @@ enum MainMenu {
     private static func fileMenu(_ target: AppDelegate) -> NSMenu {
         let menu = NSMenu(title: String(localized: "File"))
         menu.addItem(item("New Request…", #selector(AppDelegate.newRequestFromAnywhere(_:)), "n", target: target))
-        menu.addItem(item("Quick Request (Scratchpad)", #selector(AppDelegate.openScratchpadFromAnywhere(_:)), "n", [.command, .option], target: target))
+        menu.addItem(register(item("Quick Request (Scratchpad)", #selector(AppDelegate.openScratchpadFromAnywhere(_:)), "n", [.command, .option], target: target), for: .quickRequest))
         menu.addItem(item("New Collection…", #selector(AppDelegate.newCollectionFromAnywhere(_:)), "n", [.command, .shift], target: target))
         menu.addItem(.separator())
         menu.addItem(item("Open Server…", #selector(AppDelegate.openServerFromAnywhere(_:)), "o", target: target))
@@ -99,14 +121,15 @@ enum MainMenu {
         return menu
     }
 
-    private static func requestMenu(includePrototype: Bool) -> NSMenu {
+    private static func requestMenu(includePrototype: Bool, target: AppDelegate) -> NSMenu {
         let menu = NSMenu(title: String(localized: "Request"))
-        menu.addItem(item("Send", #selector(MainWindowController.send(_:)), "\r"))
+        menu.addItem(register(item("Send", #selector(MainWindowController.send(_:)), "\r"), for: .sendRequest))
         menu.addItem(item("Stop", #selector(MainWindowController.stop(_:)), "."))
         menu.addItem(item("Run Collection…", #selector(MainWindowController.showCollectionRunner(_:)), "r", [.command, .shift]))
         menu.addItem(item("Capture Proxy…", #selector(MainWindowController.showCaptureProxy(_:)), "p", [.command, .option]))
+        menu.addItem(register(item("Start / Stop Sample API", #selector(AppDelegate.toggleSampleServer(_:)), "m", [.command, .option], target: target), for: .toggleSampleServer))
         menu.addItem(item("Edit Request…", #selector(MainWindowController.editRequest(_:)), "e", [.command, .option]))
-        menu.addItem(item("Quick Switch…", #selector(MainWindowController.quickSwitch(_:)), "k"))
+        menu.addItem(register(item("Command Palette…", #selector(MainWindowController.quickSwitch(_:)), "k"), for: .commandPalette))
         menu.addItem(item("Switch Environment…", #selector(MainWindowController.switchEnvironment(_:)), "e"))
         menu.addItem(item("Variables…", #selector(MainWindowController.showVariables(_:)), "v", [.command, .option]))
         menu.addItem(item("Cookies…", #selector(MainWindowController.showCookies(_:)), "k", [.command, .option]))
@@ -131,7 +154,7 @@ enum MainMenu {
 
     private static func viewMenu(_ target: AppDelegate) -> NSMenu {
         let menu = NSMenu(title: String(localized: "View"))
-        menu.addItem(item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]))
+        menu.addItem(register(item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]), for: .toggleSidebar))
         menu.addItem(item("Customize Toolbar…", #selector(NSWindow.runToolbarCustomizationPalette(_:))))
         menu.addItem(.separator())
         // JSON tools, through the responder chain: the response viewer folds and filters, the

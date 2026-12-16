@@ -13,7 +13,9 @@ struct LiveRequestPane: View {
     @State private var urlText = ""
     @State private var urlFocus = 0
     @State private var pathMismatch = false
-    @State private var toasts = StateToastCenter()
+    @State private var sendButtonState: TactileActionState = .idle
+    @State private var sendResetTask: Task<Void, Never>?
+    @State private var wasSending = false
 
     private static let editableMethods: [HTTPMethod] = [.GET, .POST, .PUT, .PATCH, .DELETE, .HEAD, .OPTIONS]
 
@@ -41,7 +43,7 @@ struct LiveRequestPane: View {
             model.requestTab = .body
         }
         let summary = "\(imported.request.method.uppercased()) \(imported.request.url)"
-        toasts.push(
+        model.reloadToasts.push(
             String(localized: "Imported cURL"),
             detail: notes.first ?? summary,
             symbol: "terminal",
@@ -49,6 +51,75 @@ struct LiveRequestPane: View {
             key: "paste-curl"
         )
         return true
+    }
+
+    private var responsePhaseKey: String {
+        switch model.response {
+        case .idle: "idle"
+        case .sending: "sending"
+        case let .loaded(sample, _): "loaded:\(sample.statusCode):\(sample.durationMs):\(sample.sizeBytes)"
+        case let .failed(code, _, _): "failed:\(code)"
+        case .streaming: "streaming"
+        case .large: "large"
+        }
+    }
+
+    private func syncSendButtonState() {
+        switch model.response {
+        case .sending:
+            sendResetTask?.cancel()
+            wasSending = true
+            sendButtonState = .loading(String(localized: "Sending…"))
+        case let .loaded(sample, _):
+            guard wasSending else { return }
+            wasSending = false
+            sendResetTask?.cancel()
+            let code = sample.statusCode
+            if code < 400 {
+                let phrase = sample.statusText.isEmpty ? HTTPStatusText.phrase(code) : sample.statusText
+                let compactLabel = phrase.count <= 10 ? "\(code) \(phrase)" : "\(code)"
+                sendButtonState = .success(compactLabel)
+                sendResetTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1350))
+                    guard !Task.isCancelled else { return }
+                    sendButtonState = .idle
+                }
+            } else {
+                sendButtonState = .error("\(code)")
+                sendResetTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1750))
+                    guard !Task.isCancelled else { return }
+                    sendButtonState = .idle
+                }
+            }
+        case let .failed(code, message, _):
+            guard wasSending else { return }
+            wasSending = false
+            sendResetTask?.cancel()
+            if code == "cancelled" {
+                sendButtonState = .idle
+            } else {
+                sendButtonState = .error(String(localized: "Failed"))
+                model.reloadToasts.push(
+                    String(localized: "Request failed"),
+                    detail: message,
+                    symbol: "exclamationmark.triangle.fill",
+                    tone: .bad,
+                    key: "request-failed"
+                )
+                sendResetTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1800))
+                    guard !Task.isCancelled else { return }
+                    sendButtonState = .idle
+                }
+            }
+        case .streaming, .large, .idle:
+            if wasSending {
+                wasSending = false
+                sendResetTask?.cancel()
+                sendButtonState = .idle
+            }
+        }
     }
 
     var body: some View {
@@ -118,8 +189,16 @@ struct LiveRequestPane: View {
             }
         }
         .background(Palette.pane.color)
-        .overlay(alignment: .bottomTrailing) {
-            StateToastStack(center: toasts)
+        .onChange(of: responsePhaseKey) { _, _ in
+            syncSendButtonState()
+        }
+        .onChange(of: model.selectedRequestID) { _, _ in
+            sendResetTask?.cancel()
+            wasSending = false
+            sendButtonState = model.isSending ? .loading(String(localized: "Sending…")) : .idle
+        }
+        .onDisappear {
+            sendResetTask?.cancel()
         }
         .alert(String(localized: "The body is not valid JSON"),
                isPresented: Binding(get: { model.invalidJSONWarning != nil }, set: { if !$0 { model.invalidJSONWarning = nil } })) {
@@ -284,7 +363,7 @@ struct LiveRequestPane: View {
             ) {
                 let copied = model.copyAsCurl()
                 if copied {
-                    toasts.push(String(localized: "Copied cURL"), symbol: "terminal", tone: .ok, key: "copy-curl")
+                    model.reloadToasts.push(String(localized: "Copied cURL"), symbol: "terminal", tone: .ok, key: "copy-curl")
                 }
                 return copied
             }
@@ -298,22 +377,12 @@ struct LiveRequestPane: View {
             .fixedSize()
             .help(String(localized: "Generate Code Snippets… (⌥⌘G)"))
             .accessibilityLabel(String(localized: "Code Snippets"))
-            if model.isSending {
-                Button { model.cancelSend() } label: {
-                    HStack(spacing: 5) {
-                        ProgressView().controlSize(.mini)
-                        Text("Stop")
-                    }
-                    .frame(minWidth: 58)
-                }
-                .buttonStyle(.specly(.secondary, size: .small))
-                .help("Stop the request (⌘.)")
-            } else if ProductionGuard.requiresHold(
+            if ProductionGuard.requiresHold(
                 environmentName: model.diskStore?.activeEnvironmentName,
                 targetURL: model.effectiveTargetURLForGuard,
                 method: draft.method,
                 mode: AppSettings.shared.productionGuardMode
-            ) {
+            ) && !model.isSending && sendButtonState == .idle {
                 let upperMethod = draft.method.uppercased()
                 let guardTarget = model.effectiveTargetURLForGuard.isEmpty ? model.baseURL : model.effectiveTargetURLForGuard
                 HoldToConfirmButton(
@@ -333,19 +402,22 @@ struct LiveRequestPane: View {
                     action: { if !blocked { model.send() } }
                 )
             } else {
-                // Not `.disabled`: a disabled button shows no tooltip, and the tooltip is what
-                // says why Send is blocked. The action and ⌘↩ are refused by the model.
-                Button { if !blocked { model.send() } } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "paperplane.fill").font(.system(size: 10))
-                        Text("Send")
-                    }
-                    .frame(minWidth: 58)
-                }
-                .buttonStyle(.specly(model.isWebSocketActive ? .secondary : .primary, size: .small))
-                .opacity(blocked ? 0.45 : 1)
-                .help(blocked ? String(localized: "Fill in \(missing.joined(separator: ", ")) to send") : String(localized: "Send the request (⌘↩)"))
-                .accessibilityHint(blocked ? String(localized: "Unavailable until \(missing.joined(separator: ", ")) is filled in") : "")
+                TactileActionButton(
+                    title: String(localized: "Send"),
+                    systemImage: "paperplane.fill",
+                    state: model.isSending ? .loading(String(localized: "Sending…")) : sendButtonState,
+                    size: .small,
+                    isBlocked: blocked,
+                    isSubdued: model.isWebSocketActive,
+                    helpText: model.isSending
+                        ? String(localized: "Click to stop request (⌘.)")
+                        : (blocked
+                           ? String(localized: "Fill in \(missing.joined(separator: ", ")) to send")
+                           : String(localized: "Send the request (⌘↩)")),
+                    accessibilityHintText: blocked ? String(localized: "Unavailable until \(missing.joined(separator: ", ")) is filled in") : "",
+                    onCancel: { model.cancelSend() },
+                    action: { if !blocked { model.send() } }
+                )
             }
         }
         .padding(.trailing, 4)

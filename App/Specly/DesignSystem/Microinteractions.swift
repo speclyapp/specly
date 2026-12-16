@@ -410,6 +410,7 @@ struct CopyActionButton: View {
     private func triggerCopy() {
         // State and clipboard update immediately at frame 0 (kn-motion rule 11).
         guard action() else { return }
+        SpeclyHaptics.levelChange()
         resetTask?.cancel()
         copyNonce += 1
         withMotion(Motion.fast) { copied = true }
@@ -461,14 +462,16 @@ struct StateToastItem: Identifiable, Equatable, Sendable {
 }
 
 /// Manages a coalescing stack of transient status toasts without blocking interaction.
+/// Hovering the deck fans out stacked cards and pauses auto-dismiss until the pointer leaves.
 @MainActor
 @Observable
 final class StateToastCenter {
     private(set) var items: [StateToastItem] = []
+    var isHovered = false
     private var dismissTasks: [UUID: Task<Void, Never>] = [:]
     let maxVisible: Int
 
-    init(maxVisible: Int = 3) {
+    init(maxVisible: Int = 4) {
         self.maxVisible = max(1, maxVisible)
     }
 
@@ -480,23 +483,28 @@ final class StateToastCenter {
         key: String? = nil
     ) {
         let dedupeKey = key ?? title
+        SpeclyHaptics.alignment()
         if let index = items.firstIndex(where: { $0.key == dedupeKey }) {
             let existingID = items[index].id
-            items[index].title = title
-            items[index].detail = detail
-            items[index].systemImage = symbol
-            items[index].tone = tone
-            items[index].count += 1
+            var updated = items.remove(at: index)
+            updated.title = title
+            updated.detail = detail
+            updated.systemImage = symbol
+            updated.tone = tone
+            updated.count += 1
+            withAnimation(SpeclyTactileMotion.smooth) {
+                items.insert(updated, at: 0)
+            }
             scheduleDismiss(for: existingID)
-            AccessibilityNotification.Announcement(items[index].accessibilityMessage).post()
+            AccessibilityNotification.Announcement(updated.accessibilityMessage).post()
             return
         }
 
         let item = StateToastItem(key: dedupeKey, title: title, detail: detail, systemImage: symbol, tone: tone)
-        withMotion(Motion.base) {
-            items.append(item)
+        withAnimation(SpeclyTactileMotion.smooth) {
+            items.insert(item, at: 0)
             while items.count > maxVisible {
-                let removed = items.removeFirst()
+                let removed = items.removeLast()
                 dismissTasks.removeValue(forKey: removed.id)?.cancel()
             }
         }
@@ -506,7 +514,7 @@ final class StateToastCenter {
 
     func dismiss(_ id: UUID) {
         dismissTasks.removeValue(forKey: id)?.cancel()
-        withMotion(Motion.fast) {
+        withAnimation(SpeclyTactileMotion.smooth) {
             items.removeAll { $0.id == id }
         }
     }
@@ -514,7 +522,7 @@ final class StateToastCenter {
     func clearAll() {
         for task in dismissTasks.values { task.cancel() }
         dismissTasks.removeAll()
-        withMotion(Motion.fast) {
+        withAnimation(SpeclyTactileMotion.smooth) {
             items.removeAll()
         }
     }
@@ -523,87 +531,162 @@ final class StateToastCenter {
         dismissTasks[id]?.cancel()
         dismissTasks[id] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(Motion.toastDwell))
+            guard let self, !Task.isCancelled else { return }
+            while self.isHovered && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(350))
+            }
             guard !Task.isCancelled else { return }
-            self?.dismiss(id)
+            self.dismiss(id)
         }
     }
 }
 
-/// Compact bottom-corner toast stack for transient confirmations ("Copied for AI", "Copied cURL",
-/// "Reloaded from Git").
-///
-/// Motion purpose & frequency (kn-motion): rare confirm. Enters from the bottom (`Motion.base`)
-/// and exits in the same direction (`Motion.fast`, shorter than enter). Never scales from zero,
-/// and renders as an overlay so pane content never shifts (Zero-CLS).
+/// Floating bottom-trailing stackable translucent macOS toast deck.
+/// Compresses into a layered 3D card stack when idle, and fans out smoothly on pointer hover
+/// while pausing auto-dismiss. Falls back to solid raised surfaces under Reduce Transparency.
 struct StateToastStack: View {
     let items: [StateToastItem]
+    var center: StateToastCenter? = nil
     var onDismiss: (UUID) -> Void = { _ in }
+
+    @State private var localHovered = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(Theme.self) private var theme
 
     init(items: [StateToastItem], onDismiss: @escaping (UUID) -> Void = { _ in }) {
         self.items = items
+        self.center = nil
         self.onDismiss = onDismiss
     }
 
     @MainActor
     init(center: StateToastCenter) {
         self.items = center.items
+        self.center = center
         self.onDismiss = { center.dismiss($0) }
     }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var isExpanded: Bool {
+        center?.isHovered ?? localHovered
+    }
 
     private var toastTransition: AnyTransition {
         if reduceMotion { return .identity }
         return .asymmetric(
-            insertion: .move(edge: .bottom).combined(with: .opacity),
-            removal: .move(edge: .bottom).combined(with: .opacity)
+            insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94)),
+            removal: .move(edge: .trailing).combined(with: .opacity)
         )
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: Space.xs) {
-            ForEach(items) { item in
-                Button {
-                    onDismiss(item.id)
-                } label: {
-                    HStack(spacing: Space.s) {
-                        Image(systemName: item.systemImage)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(item.tone.foreground)
-                            .frame(width: 12, height: 12)
-                            .accessibilityHidden(true)
-                        Text(verbatim: item.title)
-                            .font(Typo.callout.weight(.medium))
-                            .foregroundStyle(Palette.ink.color)
-                            .lineLimit(1)
-                        if let detail = item.detail, !detail.isEmpty {
-                            Text(verbatim: detail)
-                                .font(Typo.caption)
-                                .foregroundStyle(Palette.muted.color)
-                                .lineLimit(1)
-                        }
-                        if item.count > 1 {
-                            Text(verbatim: "×\(item.count)")
-                                .font(Typo.digits(10.5, weight: .semibold))
-                                .foregroundStyle(Palette.muted.color)
-                                .padding(.horizontal, Space.xs + 1)
-                                .padding(.vertical, 1)
-                                .background(Palette.selection.color, in: Capsule())
-                        }
-                    }
-                    .padding(.horizontal, Space.m)
-                    .frame(minHeight: 28)
-                    .speclySurface(.bar, radius: Radius.l)
-                    .contentShape(RoundedRectangle(cornerRadius: Radius.l, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .transition(toastTransition)
-                .help(String(localized: "Click to dismiss"))
-                .accessibilityLabel(item.accessibilityMessage)
+        ZStack(alignment: .bottomTrailing) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                let yOffset: CGFloat = isExpanded
+                    ? -CGFloat(index) * 58
+                    : -CGFloat(index) * 9
+                let scale: CGFloat = isExpanded || reduceMotion
+                    ? 1.0
+                    : max(0.88, 1.0 - CGFloat(index) * 0.045)
+                let opacity: Double = isExpanded
+                    ? 1.0
+                    : max(0.38, 1.0 - Double(index) * 0.24)
+
+                toastCard(item)
+                    .scaleEffect(scale, anchor: .bottom)
+                    .offset(y: yOffset)
+                    .opacity(opacity)
+                    .zIndex(Double(items.count - index))
+                    .transition(toastTransition)
             }
         }
-        .motion(Motion.base, value: items)
-        .padding(Space.m)
+        .padding(Space.l)
+        .frame(minHeight: items.isEmpty ? 0 : (isExpanded ? CGFloat(items.count) * 58 + Space.xl : 64 + CGFloat(max(0, items.count - 1)) * 9), alignment: .bottomTrailing)
+        .animation(SpeclyTactileMotion.resolve(SpeclyTactileMotion.smooth, reduceMotion: reduceMotion), value: items)
+        .animation(SpeclyTactileMotion.resolve(SpeclyTactileMotion.smooth, reduceMotion: reduceMotion), value: isExpanded)
+        .onHover { inside in
+            withAnimation(SpeclyTactileMotion.resolve(SpeclyTactileMotion.smooth, reduceMotion: reduceMotion)) {
+                localHovered = inside
+                center?.isHovered = inside
+            }
+        }
         .allowsHitTesting(!items.isEmpty)
+    }
+
+    private func toastCard(_ item: StateToastItem) -> some View {
+        let solid = reduceTransparency || theme.simulateSolidSurfaces || theme.glassMode == .forceFallback
+        return HStack(spacing: 10) {
+            Image(systemName: item.systemImage)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(item.tone.foreground)
+                .frame(width: 16, height: 16)
+                .symbolEffect(.bounce, value: item.id)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: Space.xs) {
+                    Text(verbatim: item.title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Palette.ink.color)
+                        .lineLimit(1)
+                    if item.count > 1 {
+                        Text(verbatim: "×\(item.count)")
+                            .font(Typo.digits(10.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Palette.muted.color)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Palette.selection.color, in: Capsule())
+                    }
+                }
+                if let detail = item.detail, !detail.isEmpty {
+                    Text(verbatim: detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted.color)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: Space.s)
+
+            Button {
+                onDismiss(item.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Palette.faint.color)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "Dismiss notification"))
+            .accessibilityLabel(String(localized: "Dismiss \(item.title)"))
+        }
+        .padding(.horizontal, 13)
+        .frame(width: 312, height: 50)
+        .background {
+            if solid {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Palette.raised.color)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Palette.line.color, lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.12), radius: 10, y: 4)
+            } else {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(.regularMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(
+                                colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.09),
+                                lineWidth: 0.75
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.14), radius: 14, y: 6)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(item.accessibilityMessage)
     }
 }

@@ -1,51 +1,78 @@
 import SwiftUI
 
-/// "In sync with openapi.json · 2 min ago" or "Spec changed · 3 changes · review".
+/// Morphing toolbar status pill: displays Sample/Mock Server live status or OpenAPI spec sync state
+/// ("In sync with openapi.json · 2 min ago", "Checking…", "Spec changed · 3 changes") with a calm
+/// breathing beacon and smooth spring width morphing.
 struct SpecSyncPill: View {
     @Bindable var model: AppModel
     var onOpenChanges: () -> Void = {}
 
     var body: some View {
         Button {
-            if case .changed = model.specSync { onOpenChanges() }
+            if case .changed = model.specSync {
+                SpeclyHaptics.alignment()
+                onOpenChanges()
+            } else if model.isSampleServerRunning {
+                SpeclyHaptics.alignment()
+                NSApp.sendAction(#selector(AppDelegate.toggleSampleServer(_:)), to: nil, from: nil)
+            }
         } label: {
-            switch model.specSync {
-            case _ where model.isLive && model.live == nil:
-                StatusPill(tone: .neutral, text: String(localized: "No spec connected"), capsule: true)
-            case let .inSync(ago):
-                StatusPill(tone: .ok, text: String(localized: "In sync with \(fileName) · \(ago)"), capsule: true)
-            case .checking:
-                StatusPill(tone: .neutral, text: String(localized: "Checking \(fileName)…"), capsule: true)
-            case let .checked(at):
-                // The age moves on its own: re-rendered every 30 s from the real check time.
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    StatusPill(tone: .ok, text: String(localized: "In sync with \(fileName) · \(Self.ago(at, now: context.date))"), capsule: true)
+            if model.isSampleServerRunning {
+                MorphingStatusPill(
+                    kind: .live,
+                    text: String(localized: "Sample API · Running")
+                )
+            } else {
+                switch model.specSync {
+                case _ where model.isLive && model.live == nil:
+                    MorphingStatusPill(
+                        kind: .offline,
+                        text: String(localized: "No spec connected"),
+                        symbol: "wifi.slash"
+                    )
+                case let .inSync(ago):
+                    MorphingStatusPill(
+                        kind: .live,
+                        text: String(localized: "In sync · \(fileName) · \(ago)")
+                    )
+                case .checking:
+                    MorphingStatusPill(
+                        kind: .syncing,
+                        text: String(localized: "Checking \(fileName)…")
+                    )
+                case let .checked(at):
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        MorphingStatusPill(
+                            kind: .live,
+                            text: String(localized: "In sync · \(fileName) · \(Self.ago(at, now: context.date))")
+                        )
+                    }
+                case let .changed(count):
+                    MorphingStatusPill(
+                        kind: .warning,
+                        text: count == 1
+                            ? String(localized: "Spec changed · 1 change")
+                            : String(localized: "Spec changed · \(count) changes"),
+                        symbol: "arrow.triangle.2.circlepath"
+                    )
+                case .notChecked:
+                    MorphingStatusPill(
+                        kind: .offline,
+                        text: String(localized: "Spec offline"),
+                        symbol: "exclamationmark.circle"
+                    )
                 }
-            case let .changed(count):
-                StatusPill(tone: .warn, text: count == 1 ? String(localized: "Spec changed · 1 change · review")
-                           : String(localized: "Spec changed · \(count) changes · review"), systemImage: "arrow.triangle.2.circlepath", capsule: true)
-            case .notChecked:
-                StatusPill(tone: .neutral, text: String(localized: "Spec not checked"), systemImage: "exclamationmark.circle", capsule: true)
             }
         }
         .buttonStyle(.plain)
         .fixedSize()
-        // Keyed on the kind of state: a poll that only moves the check time replays nothing (kn-motion).
-        .motion(Motion.snappy, value: syncKind)
-        .help(model.isLive && model.live == nil ? String(localized: "Open an API to follow its spec") : syncHelp)
-        .accessibilityLabel("Spec sync status")
+        .help(model.isSampleServerRunning
+              ? String(localized: "Built-in Sample API server is running on localhost. Click to stop.")
+              : (model.isLive && model.live == nil ? String(localized: "Open an API to follow its spec") : syncHelp))
+        .accessibilityLabel("Server and spec status")
     }
 
     private var fileName: String { model.live?.specFileName ?? MockData.specFile }
-
-    private var syncKind: String {
-        switch model.specSync {
-        case .inSync, .checked: "in-sync"
-        case .checking: "checking"
-        case let .changed(count): "changed-\(count)"
-        case .notChecked: "not-checked"
-        }
-    }
 
     /// "just now" under a minute, then "2 min ago", "1 hr ago" (the system's short relative style).
     static func ago(_ date: Date, now: Date) -> String {

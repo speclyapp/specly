@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case requests
+    case shortcuts
     case network
     case spec
     case mcp
@@ -18,6 +19,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: String(localized: "General")
         case .requests: String(localized: "Requests")
+        case .shortcuts: String(localized: "Shortcuts")
         case .network: String(localized: "Network & TLS")
         case .spec: String(localized: "Spec")
         case .mcp: String(localized: "MCP")
@@ -28,7 +30,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .general: String(localized: "Appearance, accent colour, and software updates.")
-        case .requests: String(localized: "Timeouts and redirect handling for outgoing sends.")
+        case .requests: String(localized: "Timeouts, redirects, and Production Guard protection.")
+        case .shortcuts: String(localized: "Record and customize keyboard shortcuts synced to the menu bar.")
         case .network: String(localized: "SSL verification, HTTP or SOCKS5 proxy, and mTLS client certificates.")
         case .spec: String(localized: "Automatic OpenAPI refetch and drift checks.")
         case .mcp: String(localized: "Connect AI coding agents to Specly without leaking secrets.")
@@ -40,6 +43,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .requests: "paperplane"
+        case .shortcuts: "keyboard"
         case .network: "network.badge.shield.half.filled"
         case .spec: "doc.text.magnifyingglass"
         case .mcp: "cpu"
@@ -182,6 +186,8 @@ private struct SettingsRootView: View {
                     GeneralSettingsView()
                 case .requests:
                     RequestSettingsView()
+                case .shortcuts:
+                    ShortcutsSettingsView()
                 case .network:
                     NetworkSettingsView()
                 case .spec:
@@ -403,6 +409,48 @@ struct RequestSettingsView: View {
                         compact: true
                     )
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Shortcuts
+
+struct ShortcutsSettingsView: View {
+    @Bindable private var settings = AppSettings.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.l) {
+            SettingsSection(
+                String(localized: "Keyboard Shortcuts"),
+                footer: String(localized: "Click a recorder and press a modifier + key combination. Press Escape to cancel, or Delete to clear.")
+            ) {
+                let actions = AppSettings.ShortcutAction.allCases
+                ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
+                    SettingsRow(
+                        action.title,
+                        subtitle: action.subtitle,
+                        divider: index < actions.count - 1
+                    ) {
+                        SpeclyShortcutRecorder(
+                            shortcut: Binding(
+                                get: { settings.shortcut(for: action) },
+                                set: { settings.setShortcut($0, for: action) }
+                            ),
+                            defaultShortcut: action.defaultShortcut
+                        )
+                    }
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button(String(localized: "Reset All to Defaults")) {
+                    SpeclyHaptics.alignment()
+                    settings.resetAllShortcuts()
+                }
+                .buttonStyle(.specly(.secondary, size: .small))
+                .disabled(!settings.hasCustomShortcuts)
             }
         }
     }

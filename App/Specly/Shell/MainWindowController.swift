@@ -1019,7 +1019,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     /// Request > Copy as cURL (⌥⇧⌘C): the selected request, auth and unset variables as `{{placeholders}}`.
     @objc func copyAsCurl(_ sender: Any?) {
-        if !model.copyAsCurl() { NSSound.beep() }
+        if model.copyAsCurl() {
+            model.reloadToasts.push(
+                String(localized: "Copied cURL"),
+                symbol: "terminal",
+                tone: .ok,
+                key: "copy-curl"
+            )
+        } else {
+            NSSound.beep()
+        }
     }
 
     /// Request > Generate Code… (⌥⌘G): opens the Code Snippets sheet powered by enabled code generator plugins.

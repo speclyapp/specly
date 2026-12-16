@@ -12,7 +12,6 @@ struct ResponsePane: View {
 
     @Bindable var model: AppModel
     var openDrift: () -> Void = {}
-    @State private var toasts = StateToastCenter()
     @State private var specTabMode: SpecTabMode = .check
     @State private var ignoredFindingKeys: Set<String> = []
     @State private var showingDiffSheet = false
@@ -50,13 +49,10 @@ struct ResponsePane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.pane.color)
-        .overlay(alignment: .bottomTrailing) {
-            StateToastStack(center: toasts)
-        }
         .onReceive(NotificationCenter.default.publisher(for: .demoTriggerCopyForAI)) { _ in
             guard case .loaded(let sample, _) = model.response else { return }
             if AICopyBridge.copyForAI(model: model, sample: sample) {
-                toasts.push(
+                model.reloadToasts.push(
                     String(localized: "Copied for AI"),
                     detail: String(localized: "Secrets redacted"),
                     symbol: "doc.on.doc",
@@ -100,7 +96,7 @@ struct ResponsePane: View {
                 onSend: { model.send() },
                 sendDisabledReason: disabledReason,
                 onCopy: { label in
-                    toasts.push(label, symbol: "doc.on.doc", tone: .ok, key: "spec-preview-copy")
+                    model.reloadToasts.push(label, symbol: "doc.on.doc", tone: .ok, key: "spec-preview-copy")
                 }
             )
         } else {
@@ -197,7 +193,7 @@ struct ResponsePane: View {
                 },
                 togglePinBaseline: model.currentResponseSnapshot != nil ? {
                     let pinned = model.togglePinCurrentResponseAsBaseline()
-                    toasts.push(
+                    model.reloadToasts.push(
                         pinned ? String(localized: "Pinned as baseline") : String(localized: "Baseline unpinned"),
                         detail: pinned ? String(localized: "Switch environment or send again to compare") : nil,
                         symbol: pinned ? "pin.fill" : "pin.slash",
@@ -208,7 +204,7 @@ struct ResponsePane: View {
                 copyForAI: {
                     let copied = AICopyBridge.copyForAI(model: model, sample: sample)
                     if copied {
-                        toasts.push(
+                        model.reloadToasts.push(
                             String(localized: "Copied for AI"),
                             detail: String(localized: "Secrets redacted"),
                             symbol: "doc.on.doc",
@@ -234,7 +230,7 @@ struct ResponsePane: View {
                     withMotion(Motion.fast) {
                         ignoredFindingKeys.insert(findingKey)
                     }
-                    toasts.push(
+                    model.reloadToasts.push(
                         String(localized: "Findings ignored"),
                         detail: String(localized: "Click Show anytime to restore"),
                         symbol: "eye.slash",
@@ -249,7 +245,7 @@ struct ResponsePane: View {
                 },
                 isIgnored: ignoredFindingKeys.contains(findingKey),
                 onCopy: {
-                    toasts.push(
+                    model.reloadToasts.push(
                         String(localized: "Copied spec findings"),
                         symbol: "doc.on.clipboard",
                         tone: .ok,
@@ -323,7 +319,7 @@ struct ResponsePane: View {
                         live: context.live,
                         operation: context.operation,
                         onCopy: { label in
-                            toasts.push(label, symbol: "doc.on.doc", tone: .ok, key: "spec-preview-copy")
+                            model.reloadToasts.push(label, symbol: "doc.on.doc", tone: .ok, key: "spec-preview-copy")
                         }
                     )
                 }
@@ -369,7 +365,7 @@ struct ResponsePane: View {
             ) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(JSONDocument.strippingGhostLines(sample.body), forType: .string)
-                toasts.push(String(localized: "Copied response body"), symbol: "doc.on.doc", tone: .ok, key: "copy-body")
+                model.reloadToasts.push(String(localized: "Copied response body"), symbol: "doc.on.doc", tone: .ok, key: "copy-body")
                 return true
             }
         }
@@ -452,38 +448,22 @@ struct ResponseHeader: View {
                        text: "\(sample.statusCode) \(sample.statusText.isEmpty ? HTTPStatusText.phrase(sample.statusCode) : sample.statusText)",
                        showsDot: false, monospacedDigits: true)
                 .fixedSize()
-            // Rolling numeric latency (Zero-CLS fixed minimum column width, off under Reduce Motion).
-            HStack(spacing: Space.xs) {
-                Image(systemName: "clock")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Palette.faint.color)
-                    .frame(width: 10, height: 10)
-                    .accessibilityHidden(true)
-                Text(verbatim: TimelinePhase.format(Double(sample.durationMs)))
-                    .font(Typo.digits(12))
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-                    .motion(Motion.slow, value: sample.durationMs)
-                    .oneLine()
-            }
-            .frame(minWidth: 58, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(String(localized: "Latency \(TimelinePhase.format(Double(sample.durationMs)))"))
+            // Rolling numeric latency & size odometers (Zero-CLS, monospaced digits).
+            RollingMetricReadout(
+                symbol: "clock",
+                valueText: TimelinePhase.format(Double(sample.durationMs)),
+                numericValue: Double(sample.durationMs),
+                minWidth: 60,
+                accessibilityTitle: String(localized: "Latency")
+            )
             if size {
-                HStack(spacing: Space.xs) {
-                    Image(systemName: "arrow.down.doc")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Palette.faint.color)
-                        .frame(width: 10, height: 10)
-                        .accessibilityHidden(true)
-                    Text(verbatim: ByteCountFormatter.string(fromByteCount: Int64(sample.sizeBytes), countStyle: .file))
-                        .font(Typo.digits(12))
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                        .motion(Motion.slow, value: sample.sizeBytes)
-                        .oneLine()
-                }
-                .frame(minWidth: 64, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(String(localized: "Size \(ByteCountFormatter.string(fromByteCount: Int64(sample.sizeBytes), countStyle: .file))"))
+                RollingMetricReadout(
+                    symbol: "arrow.down.doc",
+                    valueText: ByteCountFormatter.string(fromByteCount: Int64(sample.sizeBytes), countStyle: .file),
+                    numericValue: Double(sample.sizeBytes),
+                    minWidth: 66,
+                    accessibilityTitle: String(localized: "Size")
+                )
             }
             if findingsCount > 0 {
                 let tone: Tone = sample.hasWarningsOnly ? .warn : .bad

@@ -11,6 +11,47 @@ import SpeclyHTTP
 final class AppSettings {
     static let shared = AppSettings()
 
+    /// Customizable global shortcuts shown in Settings > Shortcuts and synced to the macOS Menu Bar.
+    enum ShortcutAction: String, CaseIterable, Identifiable {
+        case sendRequest
+        case commandPalette
+        case toggleSidebar
+        case quickRequest
+        case toggleSampleServer
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .sendRequest: String(localized: "Send Request")
+            case .commandPalette: String(localized: "Command Palette")
+            case .toggleSidebar: String(localized: "Toggle Sidebar")
+            case .quickRequest: String(localized: "Quick Request (Scratchpad)")
+            case .toggleSampleServer: String(localized: "Start / Stop Sample API")
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .sendRequest: String(localized: "Send the active request in the open pane.")
+            case .commandPalette: String(localized: "Fuzzy-search endpoints, environments, and commands.")
+            case .toggleSidebar: String(localized: "Show or hide the collection sidebar.")
+            case .quickRequest: String(localized: "Jump straight into the local YAML Scratchpad.")
+            case .toggleSampleServer: String(localized: "Toggle the built-in offline loopback demo API server.")
+            }
+        }
+
+        var defaultShortcut: SpeclyShortcut {
+            switch self {
+            case .sendRequest: SpeclyShortcut(key: "↩", modifiers: .command)
+            case .commandPalette: SpeclyShortcut(key: "K", modifiers: .command)
+            case .toggleSidebar: SpeclyShortcut(key: "S", modifiers: [.control, .command])
+            case .quickRequest: SpeclyShortcut(key: "N", modifiers: [.option, .command])
+            case .toggleSampleServer: SpeclyShortcut(key: "M", modifiers: [.option, .command])
+            }
+        }
+    }
+
     enum ProductionGuardMode: String, CaseIterable, Identifiable {
         case smart
         case strict
@@ -111,6 +152,7 @@ final class AppSettings {
         static let proxyBypassHosts = "settings.network.proxyBypassHosts"
         static let clientCertificates = "settings.network.clientCertificates"
         static let disabledPluginIDs = "settings.plugins.disabledIDs"
+        static let customShortcuts = "settings.shortcuts.v1"
     }
 
     private static let proxyPasswordKey = SecretKey(collection: "app-settings", environment: "network", name: "proxy.password")
@@ -180,6 +222,45 @@ final class AppSettings {
     /// Plugin identifiers disabled by the user in Settings > Plugins.
     var disabledPluginIDs: Set<String> {
         didSet { defaults.set(disabledPluginIDs.sorted(), forKey: Key.disabledPluginIDs) }
+    }
+
+    /// Stored overrides for customizable shortcuts (`nil` value = explicitly cleared; missing key = default).
+    private struct StoredShortcutOverride: Codable, Equatable {
+        var shortcut: SpeclyShortcut?
+    }
+    private var shortcutOverrides: [String: StoredShortcutOverride] {
+        didSet { persistShortcutOverrides() }
+    }
+
+    var hasCustomShortcuts: Bool {
+        !shortcutOverrides.isEmpty
+    }
+
+    func shortcut(for action: ShortcutAction) -> SpeclyShortcut? {
+        if let override = shortcutOverrides[action.rawValue] {
+            return override.shortcut
+        }
+        return action.defaultShortcut
+    }
+
+    func setShortcut(_ value: SpeclyShortcut?, for action: ShortcutAction) {
+        if value == action.defaultShortcut {
+            shortcutOverrides.removeValue(forKey: action.rawValue)
+        } else {
+            shortcutOverrides[action.rawValue] = StoredShortcutOverride(shortcut: value)
+        }
+        MainMenu.applyCustomShortcuts()
+    }
+
+    func resetAllShortcuts() {
+        shortcutOverrides = [:]
+        MainMenu.applyCustomShortcuts()
+    }
+
+    private func persistShortcutOverrides() {
+        if let data = try? JSONEncoder().encode(shortcutOverrides) {
+            defaults.set(data, forKey: Key.customShortcuts)
+        }
     }
 
     /// Test and scripted runs (``SecretStoreChoice/inMemory``) write to a throwaway suite that is
@@ -255,6 +336,13 @@ final class AppSettings {
             disabledPluginIDs = Set(savedDisabled)
         } else {
             disabledPluginIDs = []
+        }
+
+        if let data = defaults.data(forKey: Key.customShortcuts),
+           let decoded = try? JSONDecoder().decode([String: StoredShortcutOverride].self, from: data) {
+            shortcutOverrides = decoded
+        } else {
+            shortcutOverrides = [:]
         }
     }
 

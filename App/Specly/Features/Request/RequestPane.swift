@@ -78,22 +78,15 @@ struct RequestPane: View {
                     action: { model.send() }
                 )
             } else {
-                Button {
-                    model.send()
-                } label: {
-                    HStack(spacing: Space.xs + Space.xxs) {
-                        if isSending {
-                            ProgressView().controlSize(.small).tint(theme.accent.onAccent.color)
-                        } else {
-                            Image(systemName: "paperplane.fill").font(.system(size: 11))
-                        }
-                        Text("Send")
-                    }
-                    .frame(minWidth: 64)
-                }
-                .buttonStyle(.specly(.primary))
+                TactileActionButton(
+                    title: String(localized: "Send"),
+                    systemImage: "paperplane.fill",
+                    state: isSending ? .loading(String(localized: "Sending…")) : .idle,
+                    size: .regular,
+                    helpText: String(localized: "Send request (⌘↩)"),
+                    action: { model.send() }
+                )
                 .keyboardShortcut(.return, modifiers: .command)
-                .help("Send request (⌘↩)")
             }
         }
     }

@@ -287,6 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             do {
                 let sampleURL = try await BuiltInSampleServer.shared.start()
+                self.model.setSampleServerRunning(true, url: sampleURL)
                 self.showMainWindow(nil)
                 self.mainWindow?.presentOpenServer(instant: false, url: sampleURL.absoluteString, autoStart: true)
             } catch {
@@ -375,6 +376,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentViewController = NSHostingController(rootView: view.speclyTheme())
         window.setContentSize(NSSize(width: 780, height: 524))
         return window
+    }
+
+    @objc func toggleSampleServer(_ sender: Any?) {
+        if BuiltInSampleServer.shared.baseURL != nil {
+            BuiltInSampleServer.shared.stop()
+            model.setSampleServerRunning(false)
+        } else {
+            openSampleAPI(sender)
+        }
+    }
+
+    func openRecentFromPalette(_ recent: RecentCollection) {
+        openRecent(recent)
     }
 
     private func openRecent(_ recent: RecentCollection) {

@@ -64,11 +64,14 @@ extension ButtonStyle where Self == SpeclyButtonStyle {
 
 // MARK: - Segmented control
 
-/// A segmented control with a sliding indicator. Used for pane tabs and drift filters.
+/// A fluid macOS segmented control with a spring-gliding indicator, subtle hover affordance,
+/// tactile press detent, SF Symbol bounce, and Force Touch alignment haptics.
+/// Used consistently across request/response sub-tabs, mode toggles, and filters.
 struct SpeclySegmented<Value: Hashable>: View {
     struct Item: Identifiable {
         let value: Value
         let title: String
+        var systemImage: String? = nil
         var count: Int?
         var tone: Tone = .neutral
         /// The item carries a native menu (a chevron after its title): clicking it while it is
@@ -82,35 +85,50 @@ struct SpeclySegmented<Value: Hashable>: View {
     let items: [Item]
     var compact = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Builds the menu for an item with `hasMenu`.
     var menu: ((Value) -> NSMenu)?
 
     @Namespace private var indicator
     @State private var anchors: [Value: MenuAnchorBox] = [:]
+    @State private var hovered: Value?
+    @State private var pressed: Value?
     @Environment(Theme.self) private var theme
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(items) { item in
                 let selected = item.value == selection
+                let isHovered = hovered == item.value
+                let isPressed = pressed == item.value
                 Button {
                     if selected && item.hasMenu {
                         openMenu(item.value)
-                    } else {
-                        withMotion(Motion.fast) { selection = item.value }
+                    } else if !selected {
+                        SpeclyHaptics.alignment()
+                        withAnimation(SpeclyTactileMotion.resolve(SpeclyTactileMotion.snappy, reduceMotion: reduceMotion)) {
+                            selection = item.value
+                        }
                     }
                 } label: {
                     HStack(spacing: Space.xs) {
+                        if let icon = item.systemImage {
+                            Image(systemName: icon)
+                                .font(.system(size: compact ? 10.5 : 11.5, weight: selected ? .semibold : .medium))
+                                .symbolEffect(.bounce, value: selected)
+                        }
                         Text(item.title)
+                            .lineLimit(1)
                         if item.hasMenu {
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
+                                .font(.system(size: 8.5, weight: .semibold))
                                 .foregroundStyle(Palette.faint.color)
                                 .accessibilityHidden(true)
                         }
                         if let count = item.count {
                             Text(verbatim: "\(count)")
                                 .font(Typo.digits(10.5, weight: .semibold))
+                                .monospacedDigit()
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .foregroundStyle(item.tone == .neutral ? Palette.muted.color : item.tone.foreground)
@@ -118,28 +136,52 @@ struct SpeclySegmented<Value: Hashable>: View {
                         }
                     }
                     .font(compact ? Typo.callout.weight(selected ? .semibold : .regular) : Typo.callout.weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? Palette.ink.color : Palette.muted.color)
+                    .foregroundStyle(selected ? Palette.ink.color : (isHovered ? Palette.ink.color.opacity(0.84) : Palette.muted.color))
                     .padding(.horizontal, Space.s + 2)
                     // Items 20 and 24 inside 2pt padding: the control is 24 (compact) or 28.
                     .frame(height: compact ? 20 : 24)
                     .background {
-                        if selected {
-                            RoundedRectangle(cornerRadius: Radius.s - 2, style: .continuous)
-                                .fill(Palette.segmentSelected.color)
-                                .overlay {
-                                    if colorScheme == .dark {
+                        ZStack {
+                            if selected {
+                                RoundedRectangle(cornerRadius: Radius.s - 2, style: .continuous)
+                                    .fill(Palette.segmentSelected.color)
+                                    .overlay {
                                         RoundedRectangle(cornerRadius: Radius.s - 2, style: .continuous)
-                                            .strokeBorder(Palette.segmentSelectedLine.color, lineWidth: 1)
+                                            .strokeBorder(
+                                                colorScheme == .dark ? Palette.segmentSelectedLine.color : Color.black.opacity(0.06),
+                                                lineWidth: 0.75
+                                            )
                                     }
-                                }
-                                .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.08), radius: 1, y: 0.5)
-                                .matchedGeometryEffect(id: "indicator", in: indicator)
+                                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.24 : 0.08), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "indicator", in: indicator)
+                            } else if isHovered {
+                                RoundedRectangle(cornerRadius: Radius.s - 2, style: .continuous)
+                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.045))
+                                    .transition(.opacity)
+                            }
                         }
                     }
+                    .scaleEffect(reduceMotion ? 1.0 : (isPressed ? 0.96 : 1.0))
                     .contentShape(Rectangle())
                     .background { if item.hasMenu { MenuAnchor(box: anchor(item.value)) } }
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    withAnimation(SpeclyTactileMotion.resolve(SpeclyTactileMotion.hover, reduceMotion: reduceMotion)) {
+                        hovered = inside ? item.value : (hovered == item.value ? nil : hovered)
+                    }
+                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            if pressed != item.value {
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.08)) { pressed = item.value }
+                            }
+                        }
+                        .onEnded { _ in
+                            withAnimation(SpeclyTactileMotion.resolve(SpeclyTactileMotion.snappy, reduceMotion: reduceMotion)) { pressed = nil }
+                        }
+                )
                 .onKeyPress(.downArrow) {
                     guard item.hasMenu else { return .ignored }
                     selection = item.value
@@ -151,7 +193,14 @@ struct SpeclySegmented<Value: Hashable>: View {
             }
         }
         .padding(2)
-        .background(Palette.selection.color.opacity(0.8), in: RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
+                .fill(Palette.selection.color.opacity(0.85))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
+                        .strokeBorder(Palette.line.color.opacity(0.55), lineWidth: 0.75)
+                )
+        )
     }
 
     private func anchor(_ value: Value) -> MenuAnchorBox {

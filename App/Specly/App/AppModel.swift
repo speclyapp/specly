@@ -311,6 +311,7 @@ final class AppModel {
         stopWatchingDiskCollection()
         stopSpecChecks()
         BuiltInSampleServer.shared.stop()
+        isSampleServerRunning = false
         diskStore = nil
         live = nil
         specHeaders = []
@@ -341,6 +342,31 @@ final class AppModel {
         activateDiskStore(store)
         if mode == .live {
             RecentsStore.shared.recordFolder(name: store.collection.name, folderURL: root)
+        }
+    }
+
+    /// Whether the built-in local Sample/Mock API server is currently running.
+    var isSampleServerRunning: Bool = false
+
+    /// Syncs `isSampleServerRunning` with `BuiltInSampleServer.shared` and posts a status toast when changed.
+    func setSampleServerRunning(_ running: Bool, url: URL? = nil, announce: Bool = true) {
+        isSampleServerRunning = running
+        guard announce else { return }
+        if running {
+            reloadToasts.push(
+                String(localized: "Sample API server running"),
+                detail: url?.absoluteString,
+                symbol: "bolt.horizontal.circle.fill",
+                tone: .ok,
+                key: "sample-server"
+            )
+        } else {
+            reloadToasts.push(
+                String(localized: "Sample API server stopped"),
+                symbol: "stop.circle.fill",
+                tone: .neutral,
+                key: "sample-server"
+            )
         }
     }
 
