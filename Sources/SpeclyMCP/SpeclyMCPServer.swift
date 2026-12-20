@@ -5,7 +5,7 @@ import SpeclyCore
 /// execution, live OpenAPI response validation, spec drift checking, and collection runner.
 public actor SpeclyMCPServer {
     public static let serverName = "specly"
-    public static let serverVersion = "0.5.0"
+    public static let serverVersion = "0.6.0"
     public static let protocolVersion = "2024-11-05"
 
     public let engine: WorkspaceEngine
