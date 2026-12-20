@@ -6,18 +6,36 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "run":
     let subArgs = Array(arguments.dropFirst())
-    final class ExitCodeBox: @unchecked Sendable {
-        var code: Int32 = 0
+    // Keep SpeclyRunner report formats (--format pretty|markdown|junit, --out, --delay-ms, JSON data files)
+    // working alongside the P0 CLI runner (--output json envelope, --concurrency load tests, CSV, SIGINT 130).
+    let wantsLegacyReport = subArgs.contains("--format")
+        || subArgs.contains("--out")
+        || subArgs.contains("--delay-ms")
+        || subArgs.contains(where: { $0.lowercased().hasSuffix(".json") })
+    let wantsP0Runner = subArgs.contains("--output")
+        || subArgs.contains("-c")
+        || subArgs.contains("--concurrency")
+        || subArgs.contains("--endpoint")
+        || subArgs.contains("--bail")
+    if wantsLegacyReport && !wantsP0Runner {
+        final class ExitCodeBox: @unchecked Sendable {
+            var code: Int32 = 0
+        }
+        let exitBox = ExitCodeBox()
+        let group = DispatchGroup()
+        group.enter()
+        Task.detached {
+            exitBox.code = await RunCommand.run(arguments: subArgs)
+            group.leave()
+        }
+        group.wait()
+        exit(exitBox.code)
+    } else {
+        exit(RunCheckCommand.runCollection(arguments: subArgs))
     }
-    let exitBox = ExitCodeBox()
-    let group = DispatchGroup()
-    group.enter()
-    Task.detached {
-        exitBox.code = await RunCommand.run(arguments: subArgs)
-        group.leave()
-    }
-    group.wait()
-    exit(exitBox.code)
+
+case "check":
+    exit(RunCheckCommand.checkSpec(arguments: Array(arguments.dropFirst())))
 
 case "mcp":
     let subArgs = Array(arguments.dropFirst())
@@ -40,5 +58,5 @@ case "dev-auth-server":
 
 default:
     print("specly (collection format \(CollectionFormat.current))")
-    print("Subcommands: run, mcp")
+    print("Subcommands: run, check, mcp")
 }

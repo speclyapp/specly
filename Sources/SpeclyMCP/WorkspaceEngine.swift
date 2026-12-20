@@ -708,6 +708,50 @@ public actor WorkspaceEngine {
         ]))
     }
 
+    // MARK: - CLI runner helpers
+
+    public struct CollectionEndpointSummary: Sendable, Equatable {
+        public let path: String
+        public let method: String
+    }
+
+    public struct CollectionRunPlan: Sendable, Equatable {
+        public let workspaceID: String
+        public let collectionName: String
+        public let endpoints: [CollectionEndpointSummary]
+    }
+
+    /// Resolves a collection workspace and returns the ordered list of endpoints matching optional filters.
+    public func planCollectionRun(
+        workspacePath: String?,
+        folder: String? = nil,
+        endpoints: [String]? = nil
+    ) async throws -> CollectionRunPlan {
+        let ws = try await resolveWorkspace(workspacePath, forceReloadCollection: true)
+        guard let collection = ws.collection else {
+            throw MCPWorkspaceError.collectionLoadFailed("Workspace '\(ws.identifier)' is an OpenAPI spec without a saved collection.")
+        }
+        let flat = flattenRequests(collection)
+        let folderFilter = folder?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let selected: [FlattenedRequest]
+        if let endpoints, !endpoints.isEmpty {
+            let wanted = Set(endpoints)
+            selected = flat.filter { wanted.contains($0.path) || wanted.contains($0.request.name) }
+        } else if let folderFilter, !folderFilter.isEmpty {
+            selected = flat.filter {
+                let fp = $0.folderPath.lowercased()
+                return fp == folderFilter || fp.hasPrefix(folderFilter + "/")
+            }
+        } else {
+            selected = flat
+        }
+        return CollectionRunPlan(
+            workspaceID: ws.identifier,
+            collectionName: collection.name,
+            endpoints: selected.map { CollectionEndpointSummary(path: $0.path, method: $0.request.method.uppercased()) }
+        )
+    }
+
     // MARK: - Execution core
 
     private func executeSingleRequest(ws: LoadedWorkspace, input: SendRequestInput) async throws -> JSONNode {
@@ -809,8 +853,8 @@ public actor WorkspaceEngine {
         // Apply per-call variable overrides into ephemeral run variables copy (and interpolate {param} OpenAPI path params!)
         var callRunVars = runVars
         for (k, v) in input.variableOverrides {
-            callRunVars.set(v, for: k, secret: false)
-            request.url = request.url.replacingOccurrences(of: "{\(k)}", with: VariableResolver.percentEncode(v))
+            callRunVars.set(v, for: k, secret: ScriptSecretRedaction.isSecretLike(k))
+            request.url = Self.replaceSingleBraceParam(k, with: VariableResolver.percentEncode(v), in: request.url)
         }
 
         // Resolve request templates + static auth (defer session auth to AuthSession)
@@ -1418,6 +1462,27 @@ public actor WorkspaceEngine {
         let trimmedBase = base.hasSuffix("/") ? String(base.dropLast()) : base
         let trimmedPath = path.hasPrefix("/") ? path : "/" + path
         return trimmedBase + trimmedPath
+    }
+
+    /// Replaces single-brace `{name}` path placeholders without touching double-brace `{{name}}` variable templates.
+    private static func replaceSingleBraceParam(_ name: String, with replacement: String, in url: String) -> String {
+        let needle = "{\(name)}"
+        guard url.contains(needle) else { return url }
+        var result = ""
+        var searchStart = url.startIndex
+        while let range = url.range(of: needle, range: searchStart..<url.endIndex) {
+            let precededByBrace = range.lowerBound > url.startIndex && url[url.index(before: range.lowerBound)] == "{"
+            let followedByBrace = range.upperBound < url.endIndex && url[range.upperBound] == "}"
+            result.append(contentsOf: url[searchStart..<range.lowerBound])
+            if precededByBrace && followedByBrace {
+                result.append(contentsOf: url[range])
+            } else {
+                result.append(contentsOf: replacement)
+            }
+            searchStart = range.upperBound
+        }
+        result.append(contentsOf: url[searchStart..<url.endIndex])
+        return result
     }
 
     private static func parseSpecSource(_ raw: String, relativeTo rootDir: URL?) throws -> SpecSource {
