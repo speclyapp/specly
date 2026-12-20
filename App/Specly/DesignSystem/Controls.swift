@@ -468,3 +468,68 @@ struct HTTPMethodPicker: View {
         )
     }
 }
+
+// MARK: - Unified filter field & tactile chip button
+
+/// Compact macOS filter/search field shared across Sidebar Collections, History, and Response Console.
+struct SpeclyFilterField: View {
+    @Binding var text: String
+    var placeholder: LocalizedStringKey
+    var symbol: String = "line.3.horizontal.decrease.circle"
+    var accessibilityLabel: LocalizedStringKey = "Filter"
+    var font: Font = Typo.callout
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 11))
+                .foregroundStyle(text.isEmpty ? Palette.faint.color : Theme.shared.accent.base.color)
+                .accessibilityHidden(true)
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(font)
+                .focused($focused)
+                .noWritingTools()
+                .accessibilityLabel(accessibilityLabel)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Palette.faint.color)
+                .help("Clear filter")
+                .accessibilityLabel("Clear filter")
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 22)
+        .background(Palette.raised.color.opacity(0.75), in: RoundedRectangle(cornerRadius: Radius.s - 1, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.s - 1, style: .continuous)
+                .strokeBorder(focused ? Theme.shared.accent.base.color : Palette.line.color, lineWidth: focused ? 1.5 : 1)
+        )
+    }
+}
+
+/// Tactile chip/pill toggle button style (`knowns/tactile-controls`: 0.94 press detent + alignment haptic).
+struct SpeclyChipButtonStyle: ButtonStyle {
+    var active: Bool = false
+
+    @Environment(Theme.self) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(active ? theme.accent.base.color : Palette.muted.color)
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .background(
+                active ? theme.accent.soft.color : (configuration.isPressed ? Palette.selection.color : .clear),
+                in: RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .motion(configuration.isPressed ? Motion.fast : Motion.land, value: configuration.isPressed)
+    }
+}

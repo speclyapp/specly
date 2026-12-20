@@ -124,6 +124,9 @@ enum MainMenu {
     private static func requestMenu(includePrototype: Bool, target: AppDelegate) -> NSMenu {
         let menu = NSMenu(title: String(localized: "Request"))
         menu.addItem(register(item("Send", #selector(MainWindowController.send(_:)), "\r"), for: .sendRequest))
+        menu.addItem(item("Send and Save Response…", #selector(MainWindowController.sendAndSaveResponse(_:)), "\r", [.command, .option]))
+        menu.addItem(item("Send and Copy for AI", #selector(MainWindowController.sendAndCopyForAI(_:))))
+        menu.addItem(item("Send and Compare with Previous", #selector(MainWindowController.sendAndCompareWithPrevious(_:))))
         menu.addItem(item("Stop", #selector(MainWindowController.stop(_:)), "."))
         menu.addItem(item("Run Collection…", #selector(MainWindowController.showCollectionRunner(_:)), "r", [.command, .shift]))
         menu.addItem(item("Capture Proxy…", #selector(MainWindowController.showCaptureProxy(_:)), "p", [.command, .option]))
@@ -136,6 +139,7 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("Spec Drift for Response", #selector(MainWindowController.showDriftWindow(_:)), "d", [.command, .shift]))
         menu.addItem(item("Show Timeline", #selector(MainWindowController.showTimelineWindow(_:)), "t", [.command, .shift]))
+        menu.addItem(item("Save Response…", #selector(MainWindowController.saveResponse(_:)), "s", [.command, .shift]))
         menu.addItem(item("Copy as cURL", #selector(MainWindowController.copyAsCurl(_:)), "c", [.command, .option, .shift]))
         menu.addItem(item("Generate Code…", #selector(MainWindowController.showCodeSnippets(_:)), "g", [.command, .option]))
         #if DEBUG
@@ -155,6 +159,13 @@ enum MainMenu {
     private static func viewMenu(_ target: AppDelegate) -> NSMenu {
         let menu = NSMenu(title: String(localized: "View"))
         menu.addItem(register(item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]), for: .toggleSidebar))
+        menu.addItem(item("Collections", #selector(MainWindowController.showCollectionsModule(_:)), "1"))
+        menu.addItem(item("Environments", #selector(MainWindowController.showEnvironmentsModule(_:)), "2"))
+        menu.addItem(item("History", #selector(MainWindowController.showHistoryModule(_:)), "3"))
+        menu.addItem(.separator())
+        menu.addItem(item("Toggle Response Layout (Right / Bottom)", #selector(MainWindowController.toggleResponseLayout(_:)), "l", [.command, .option]))
+        menu.addItem(item("Response on Right", #selector(MainWindowController.setResponseLayoutRight(_:))))
+        menu.addItem(item("Response at Bottom", #selector(MainWindowController.setResponseLayoutBottom(_:))))
         menu.addItem(item("Customize Toolbar…", #selector(NSWindow.runToolbarCustomizationPalette(_:))))
         menu.addItem(.separator())
         // JSON tools, through the responder chain: the response viewer folds and filters, the

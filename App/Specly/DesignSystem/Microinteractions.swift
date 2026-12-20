@@ -690,3 +690,120 @@ struct StateToastStack: View {
         .accessibilityLabel(item.accessibilityMessage)
     }
 }
+
+// MARK: - Action Morph Button (Knowns UI `action-button` + SpeclyHaptics)
+
+/// Secondary morphing button (`idle -> working spinner -> done checkmark pop -> idle`) for Save / Validate / Format.
+struct ActionMorphButton: View {
+    enum Phase: Equatable {
+        case idle, working, done
+    }
+
+    let title: String
+    var doneTitle: String = String(localized: "Done")
+    var systemImage: String
+    var kind: SpeclyButtonStyle.Kind = .secondary
+    var size: SpeclyButtonStyle.Size = .small
+    var helpText: String = ""
+    let action: () async -> Bool
+
+    @State private var phase: Phase = .idle
+    @State private var doneNonce = 0
+    @State private var resetTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            guard phase != .working else { return }
+            resetTask?.cancel()
+            SpeclyHaptics.generic()
+            withMotion(Motion.fast) { phase = .working }
+            Task { @MainActor in
+                let ok = await action()
+                if ok {
+                    doneNonce += 1
+                    SpeclyHaptics.levelChange()
+                    withMotion(Motion.snappySpring) { phase = .done }
+                    resetTask = Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(Motion.copyFeedbackDwell))
+                        guard !Task.isCancelled else { return }
+                        withMotion(Motion.fast) { phase = .idle }
+                    }
+                } else {
+                    withMotion(Motion.fast) { phase = .idle }
+                }
+            }
+        } label: {
+            HStack(spacing: Space.xs) {
+                Group {
+                    switch phase {
+                    case .idle:
+                        Image(systemName: systemImage)
+                            .font(.system(size: size == .small ? 11 : 12, weight: .medium))
+                            .transition(.opacity)
+                    case .working:
+                        ProgressView()
+                            .controlSize(.mini)
+                            .transition(.opacity)
+                    case .done:
+                        Image(systemName: "checkmark")
+                            .font(.system(size: size == .small ? 11 : 12, weight: .semibold))
+                            .foregroundStyle(Palette.ok.color)
+                            .symbolEffect(.bounce, value: doneNonce)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: 12, height: 12)
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+
+                Text(verbatim: phase == .done ? doneTitle : title)
+                    .contentTransition(reduceMotion ? .identity : .opacity)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .buttonStyle(.specly(kind, size: size))
+        .help(helpText)
+        .onDisappear { resetTask?.cancel() }
+    }
+}
+
+// MARK: - Value Flash Modifier
+
+/// One-shot 600ms background highlight when `trigger` changes after first render (disabled under Reduce Motion).
+private struct ValueFlashModifier<Value: Equatable>: ViewModifier {
+    let trigger: Value
+    let tone: Tone
+    let cornerRadius: CGFloat
+
+    @State private var flashing = false
+    @State private var hasMounted = false
+    @State private var clearTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(tone.soft.opacity(flashing ? 0.85 : 0))
+            }
+            .onAppear { hasMounted = true }
+            .onChange(of: trigger) { _, _ in
+                guard hasMounted, !reduceMotion else { return }
+                clearTask?.cancel()
+                withMotion(Motion.fast) { flashing = true }
+                clearTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(Motion.flashDuration))
+                    guard !Task.isCancelled else { return }
+                    withMotion(Motion.slow) { flashing = false }
+                }
+            }
+            .onDisappear { clearTask?.cancel() }
+    }
+}
+
+extension View {
+    func valueFlash<Value: Equatable>(trigger: Value, tone: Tone = .accent, cornerRadius: CGFloat = Radius.xs) -> some View {
+        modifier(ValueFlashModifier(trigger: trigger, tone: tone, cornerRadius: cornerRadius))
+    }
+}

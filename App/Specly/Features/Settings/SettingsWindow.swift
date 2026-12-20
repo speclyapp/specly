@@ -314,8 +314,22 @@ struct GeneralSettingsView: View {
                         compact: true
                     )
                 }
-                SettingsRow(String(localized: "Accent"), divider: false) {
+                SettingsRow(String(localized: "Accent")) {
                     AccentSwatches(selection: $settings.accent)
+                }
+                SettingsRow(
+                    String(localized: "Response pane"),
+                    subtitle: String(localized: "Place the response beside the request or stacked below (⌥⌘L)."),
+                    divider: false
+                ) {
+                    SpeclySegmented(
+                        selection: $settings.responseLayout,
+                        items: [
+                            .init(value: .right, title: String(localized: "Right")),
+                            .init(value: .bottom, title: String(localized: "Bottom")),
+                        ],
+                        compact: true
+                    )
                 }
             }
 

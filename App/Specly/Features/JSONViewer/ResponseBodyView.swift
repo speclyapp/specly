@@ -20,6 +20,7 @@ struct ResponseBodyView: View {
 
     enum Mode: Hashable { case pretty, raw, preview }
 
+    @AppStorage("response.showJSONTypeChips") private var showTypeChips = false
     @State private var mode: Mode = .pretty
     @State private var folded: Set<Int> = []
     @State private var shown: JSONDocument?
@@ -64,6 +65,7 @@ struct ResponseBodyView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 JSONViewer(document: shown ?? base, revealLine: shown == nil && base.id == source.id ? revealLine : nil,
+                           showsTypeChips: showTypeChips && mode == .pretty,
                            foldMark: foldMark, toggle: toggle, command: command, filterShortcut: openFilter,
                            saveAsVariable: saveAsVariable)
                     .frame(maxHeight: .infinity)
@@ -127,6 +129,24 @@ struct ResponseBodyView: View {
                         .buttonStyle(.plain).font(Typo.caption.weight(.medium)).foregroundStyle(Theme.shared.accent.base.color)
                         .help("Unfold every object and array (⌥⇧⌘→)")
                 }
+                Button {
+                    SpeclyHaptics.alignment()
+                    withMotion(Motion.snappySpring) { showTypeChips.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: showTypeChips ? "tag.fill" : "tag")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .contentTransition(.symbolEffect(.replace))
+                        Text("Types")
+                            .font(Typo.caption.weight(.medium))
+                    }
+                }
+                .buttonStyle(SpeclyChipButtonStyle(active: showTypeChips))
+                .disabled(mode != .pretty)
+                .opacity(mode != .pretty ? 0.45 : 1)
+                .help("Show JSON node types and sizes")
+                .accessibilityLabel(String(localized: "Show JSON node types and sizes"))
+                .accessibilityAddTraits(showTypeChips ? .isSelected : [])
                 Button { filtering ? closeFilter() : openFilter() } label: {
                     Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         .foregroundStyle(filtering ? Theme.shared.accent.base.color : Palette.muted.color)
@@ -295,6 +315,7 @@ struct ResponseBodyView: View {
 private struct JSONViewer: NSViewRepresentable {
     let document: JSONDocument
     var revealLine: Int?
+    var showsTypeChips: Bool = false
     let foldMark: (Int) -> JSONTextView.FoldMark
     let toggle: (Int) -> Void
     let command: (JSONTextView.FoldCommand, Int) -> Void
@@ -310,6 +331,7 @@ private struct JSONViewer: NSViewRepresentable {
         textView.onFoldCommand = command
         textView.onFilterShortcut = filterShortcut
         textView.onSaveAsVariable = saveAsVariable
+        textView.showsTypeChips = showsTypeChips
         let isNew = textView.document?.id != document.id
         textView.show(document)
         scroll.verticalRulerView?.needsDisplay = true

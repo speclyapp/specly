@@ -44,6 +44,8 @@ struct LiveAuthSettings: Codable, Equatable, Sendable {
     var operationScripts: [String: [Script]]?
     /// Custom server base URLs added by the user in Live Mode (for example testing a prod spec against localhost or dev).
     var customServers: [String]?
+    /// Standalone JSON Schema text per operation (sidebar row id) for response validation without/alongside OpenAPI.
+    var operationSchemas: [String: String]?
 }
 
 /// An edited request whose operation the spec no longer has.
@@ -693,6 +695,24 @@ final class AuthSettingsStore {
         } catch {
             // Settings are a convenience; a failed write keeps them for this session.
         }
+    }
+
+    // MARK: Standalone JSON Schema
+
+    func customSchema(operation: String) -> String {
+        settings.operationSchemas?[operation] ?? ""
+    }
+
+    func setCustomSchema(_ text: String, operation: String) {
+        guard !operation.isEmpty else { return }
+        var map = settings.operationSchemas ?? [:]
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            map.removeValue(forKey: operation)
+        } else {
+            map[operation] = text
+        }
+        settings.operationSchemas = map.isEmpty ? nil : map
+        save()
     }
 
     /// `HTTPS://Api.Example.com:443/v1/openapi.json?x#y` → `https://api.example.com/v1/openapi.json`.

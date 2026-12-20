@@ -167,6 +167,10 @@ struct LiveRequestPane: View {
                     switch model.requestTab {
                     case .body:
                         bodyEditor(draft)
+                    case .schema:
+                        RequestSchemaEditorView(model: model, onToast: { message, tone in
+                            model.reloadToasts.push(message, symbol: "doc.text.magnifyingglass", tone: tone, key: "schema")
+                        })
                     case .headers:
                         HeadersTab(model: model)
                     case .auth:
@@ -215,6 +219,12 @@ struct LiveRequestPane: View {
             .init(value: .headers, title: "Headers", count: draft.params.filter { $0.location == .header && $0.enabled }.count),
         ]
         if draft.hasBody { items.append(.init(value: .body, title: "Body")) }
+        items.append(.init(
+            value: .schema,
+            title: "Schema",
+            count: model.hasCustomSchemaForSelectedRequest ? 1 : nil,
+            tone: model.hasCustomSchemaForSelectedRequest ? .ok : .neutral
+        ))
         if model.authStore != nil {
             let summary = model.authTabSummary
             items.append(.init(value: .auth, title: String(localized: "Auth: \(summary)"), hasMenu: true,
@@ -352,6 +362,7 @@ struct LiveRequestPane: View {
             .layoutPriority(1)
             if let store = model.authStore {
                 IdentityPicker(model: model, store: store)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             CopyActionButton(
                 symbol: "terminal",
@@ -367,6 +378,7 @@ struct LiveRequestPane: View {
                 }
                 return copied
             }
+            .fixedSize(horizontal: true, vertical: false)
             Button {
                 NSApp.sendAction(#selector(MainWindowController.showCodeSnippets(_:)), to: nil, from: nil)
             } label: {
@@ -374,7 +386,7 @@ struct LiveRequestPane: View {
                     .font(.system(size: 11, weight: .medium))
             }
             .buttonStyle(.specly(.ghost, size: .small))
-            .fixedSize()
+            .fixedSize(horizontal: true, vertical: false)
             .help(String(localized: "Generate Code Snippets… (⌥⌘G)"))
             .accessibilityLabel(String(localized: "Code Snippets"))
             if ProductionGuard.requiresHold(
@@ -401,6 +413,8 @@ struct LiveRequestPane: View {
                         : String(localized: "Protected Production write action. Press to confirm before sending."),
                     action: { if !blocked { model.send() } }
                 )
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(2)
             } else {
                 TactileActionButton(
                     title: String(localized: "Send"),
@@ -416,14 +430,61 @@ struct LiveRequestPane: View {
                            : String(localized: "Send the request (⌘↩)")),
                     accessibilityHintText: blocked ? String(localized: "Unavailable until \(missing.joined(separator: ", ")) is filled in") : "",
                     onCancel: { model.cancelSend() },
+                    makeMenu: { sendActionsMenu(blocked: blocked) },
+                    menuHelpText: String(localized: "More send options"),
                     action: { if !blocked { model.send() } }
                 )
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(2)
             }
         }
         .padding(.trailing, 4)
         .frame(height: 32)
         .background(Palette.codeBackground.color, in: RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.s, style: .continuous).strokeBorder(Palette.line.color))
+    }
+
+    // MARK: Send split menu
+
+    private func sendActionsMenu(blocked: Bool) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let sendItem = ClosureMenuItem(String(localized: "Send"), enabled: !blocked) {
+            model.send()
+        }
+        sendItem.keyEquivalent = "\r"
+        sendItem.keyEquivalentModifierMask = .command
+        menu.addItem(sendItem)
+
+        let saveItem = ClosureMenuItem(String(localized: "Send and Save Response…"), enabled: !blocked) {
+            model.sendAndSaveResponse()
+        }
+        saveItem.keyEquivalent = "\r"
+        saveItem.keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(saveItem)
+
+        menu.addItem(ClosureMenuItem(String(localized: "Send and Copy for AI"), enabled: !blocked) {
+            model.sendAndCopyForAI()
+        })
+
+        menu.addItem(ClosureMenuItem(
+            String(localized: "Send and Compare with Previous"),
+            enabled: !blocked && model.hasComparableResponse
+        ) {
+            model.sendAndCompareWithPrevious()
+        })
+
+        menu.addItem(.separator())
+
+        let curlItem = ClosureMenuItem(String(localized: "Copy as cURL"), enabled: true) {
+            if model.copyAsCurl() {
+                model.reloadToasts.push(String(localized: "Copied cURL"), symbol: "terminal", tone: .ok, key: "copy-curl")
+            }
+        }
+        curlItem.keyEquivalent = "c"
+        curlItem.keyEquivalentModifierMask = [.command, .option, .shift]
+        menu.addItem(curlItem)
+        return menu
     }
 
     // MARK: Body

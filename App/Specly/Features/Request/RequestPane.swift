@@ -1,9 +1,73 @@
+import AppKit
 import SwiftUI
 
 /// Request editor: URL bar with Send, tabs, and the params/headers built from the spec.
 struct RequestPane: View {
     @Bindable var model: AppModel
     @Environment(Theme.self) private var theme
+    @State private var sendButtonState: TactileActionState = .idle
+    @State private var sendResetTask: Task<Void, Never>?
+    @State private var wasSending = false
+
+    private var responsePhaseKey: String {
+        switch model.response {
+        case .idle: "idle"
+        case .sending: "sending"
+        case let .loaded(sample, _): "loaded:\(sample.statusCode):\(sample.durationMs):\(sample.sizeBytes)"
+        case let .failed(code, _, _): "failed:\(code)"
+        case .streaming: "streaming"
+        case .large: "large"
+        }
+    }
+
+    private func syncSendButtonState() {
+        switch model.response {
+        case .sending:
+            sendResetTask?.cancel()
+            wasSending = true
+            sendButtonState = .loading(String(localized: "Sending…"))
+        case let .loaded(sample, _):
+            guard wasSending else { return }
+            wasSending = false
+            sendResetTask?.cancel()
+            let code = sample.statusCode
+            if code < 400 {
+                let phrase = sample.statusText.isEmpty ? HTTPStatusText.phrase(code) : sample.statusText
+                let compactLabel = phrase.count <= 10 ? "\(code) \(phrase)" : "\(code)"
+                sendButtonState = .success(compactLabel)
+                sendResetTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1350))
+                    guard !Task.isCancelled else { return }
+                    sendButtonState = .idle
+                }
+            } else {
+                sendButtonState = .error("\(code)")
+                sendResetTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1750))
+                    guard !Task.isCancelled else { return }
+                    sendButtonState = .idle
+                }
+            }
+        case let .failed(code, _, _):
+            guard wasSending else { return }
+            wasSending = false
+            sendResetTask?.cancel()
+            sendButtonState = code == "cancelled" ? .idle : .error(String(localized: "Failed"))
+            if code != "cancelled" {
+                sendResetTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1800))
+                    guard !Task.isCancelled else { return }
+                    sendButtonState = .idle
+                }
+            }
+        case .streaming, .large, .idle:
+            if wasSending {
+                wasSending = false
+                sendResetTask?.cancel()
+                sendButtonState = .idle
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -16,6 +80,12 @@ struct RequestPane: View {
                         .init(value: .headers, title: String(localized: "Headers"), count: 2),
                         .init(value: .auth, title: String(localized: "Auth")),
                         .init(value: .body, title: String(localized: "Body")),
+                        .init(
+                            value: .schema,
+                            title: String(localized: "Schema"),
+                            count: model.hasCustomSchemaForSelectedRequest ? 1 : nil,
+                            tone: model.hasCustomSchemaForSelectedRequest ? .ok : .neutral
+                        ),
                         .init(value: .tests, title: String(localized: "Tests")),
                     ])
                     .fixedSize()
@@ -31,6 +101,10 @@ struct RequestPane: View {
                         ParamTable(title: String(localized: "Headers"), rows: MockData.headers)
                     case .auth:
                         authSummary
+                    case .schema:
+                        RequestSchemaEditorView(model: model, onToast: { message, tone in
+                            model.reloadToasts.push(message, symbol: "doc.text.magnifyingglass", tone: tone, key: "schema")
+                        })
                     default:
                         ParamTable(title: String(localized: "Path and query"), rows: MockData.params)
                         ParamTable(title: String(localized: "Headers"), rows: MockData.headers)
@@ -42,6 +116,12 @@ struct RequestPane: View {
             Spacer(minLength: 0)
         }
         .background(Palette.pane.color)
+        .onChange(of: responsePhaseKey) { _, _ in
+            syncSendButtonState()
+        }
+        .onDisappear {
+            sendResetTask?.cancel()
+        }
     }
 
     private var urlBar: some View {
@@ -64,8 +144,9 @@ struct RequestPane: View {
             .frame(height: 32)
             .background(Palette.codeBackground.color, in: RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.s, style: .continuous).strokeBorder(Palette.line.color))
+            .layoutPriority(1)
 
-            if guarded && !isSending {
+            if guarded && !isSending && sendButtonState == .idle {
                 HoldToConfirmButton(
                     title: String(localized: "Hold to send"),
                     systemImage: "exclamationmark.shield.fill",
@@ -77,18 +158,65 @@ struct RequestPane: View {
                     shortcut: KeyboardShortcut(.return, modifiers: .command),
                     action: { model.send() }
                 )
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(2)
             } else {
                 TactileActionButton(
                     title: String(localized: "Send"),
                     systemImage: "paperplane.fill",
-                    state: isSending ? .loading(String(localized: "Sending…")) : .idle,
+                    state: isSending ? .loading(String(localized: "Sending…")) : sendButtonState,
                     size: .regular,
                     helpText: String(localized: "Send request (⌘↩)"),
+                    makeMenu: { sendActionsMenu() },
+                    menuHelpText: String(localized: "More send options"),
                     action: { model.send() }
                 )
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(2)
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
+    }
+
+    private func sendActionsMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let sendItem = ClosureMenuItem(String(localized: "Send"), enabled: true) {
+            model.send()
+        }
+        sendItem.keyEquivalent = "\r"
+        sendItem.keyEquivalentModifierMask = .command
+        menu.addItem(sendItem)
+
+        let saveItem = ClosureMenuItem(String(localized: "Send and Save Response…"), enabled: true) {
+            model.sendAndSaveResponse()
+        }
+        saveItem.keyEquivalent = "\r"
+        saveItem.keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(saveItem)
+
+        menu.addItem(ClosureMenuItem(String(localized: "Send and Copy for AI"), enabled: true) {
+            model.sendAndCopyForAI()
+        })
+
+        menu.addItem(ClosureMenuItem(
+            String(localized: "Send and Compare with Previous"),
+            enabled: model.hasComparableResponse
+        ) {
+            model.sendAndCompareWithPrevious()
+        })
+
+        menu.addItem(.separator())
+
+        let curlItem = ClosureMenuItem(String(localized: "Copy as cURL"), enabled: true) {
+            if model.copyAsCurl() {
+                model.reloadToasts.push(String(localized: "Copied cURL"), symbol: "terminal", tone: .ok, key: "copy-curl")
+            }
+        }
+        curlItem.keyEquivalent = "c"
+        curlItem.keyEquivalentModifierMask = [.command, .option, .shift]
+        menu.addItem(curlItem)
+        return menu
     }
 
     private var urlText: some View {

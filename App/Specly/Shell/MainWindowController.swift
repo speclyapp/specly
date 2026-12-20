@@ -11,6 +11,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     let openServerModel: OpenServerModel
     private weak var environmentMenuItem: NSMenuToolbarItem?
     private weak var identityMenuItem: NSMenuToolbarItem?
+    private weak var layoutToolbarItem: NSToolbarItem?
     private weak var pluginsMenu: NSMenu?
     private var sheetController: NSViewController?
     private lazy var quickSwitch = QuickSwitchPanel(model: model)
@@ -24,11 +25,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private weak var responseItem: NSSplitViewItem?
     private var reloadBannerHost: PassThroughHostingView<AnyView>?
     private var reloadToastHost: PassThroughHostingView<AnyView>?
-    /// The window is in the compact layout (sidebar collapsed, panes stacked).
+    /// The window is in the compact layout (sidebar auto-collapsed, panes stacked).
     private(set) var isCompact = false
+    /// True when the response pane is currently stacked below the request pane (user preference or compact width).
+    private(set) var isResponseStacked = false
     /// The compact layout collapsed the sidebar itself, so leaving it shows the sidebar again.
     private var collapsedSidebarForCompact = false
-    /// The request pane's share of the content split, per layout (side by side, stacked).
+    /// The request pane's share of the content split, per orientation (false = side by side, true = stacked).
     private var splitFraction: [Bool: CGFloat] = [false: 0.5, true: 0.5]
 
     /// Narrowest window: about 900 x 600.
@@ -62,6 +65,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         model.onDiskCollectionReloaded = { [weak self] in
             self?.syncDiskCollectionChrome()
         }
+        model.onEnvironmentSelected = { [weak self] in
+            guard let self else { return }
+            if self.model.isLive {
+                self.window?.subtitle = self.model.baseURL
+                self.refreshLivePopUps()
+            } else {
+                self.refreshMockEnvironmentMenu()
+            }
+        }
         let toolbar = NSToolbar(identifier: "SpeclyMainToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -71,6 +83,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         window.setContentSize(NSSize(width: 1440, height: 900))
         window.center()
         updateLayout(for: window.frame.width)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(responseLayoutPreferenceChanged),
+            name: .speclyResponseLayoutChanged,
+            object: nil
+        )
         // No text field takes focus by itself when the window opens (AppKit would pick the sidebar's
         // Filter field). A focused field shows the input method's badge next to it and eats typing
         // meant for shortcuts; the user clicks or tabs into a field instead.
@@ -103,8 +121,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         split.splitView.dividerStyle = .thin
 
         let sidebar = NSSplitViewItem(sidebarWithViewController: host(SidebarView(model: model)))
-        sidebar.minimumThickness = 270
-        sidebar.maximumThickness = 360
+        sidebar.minimumThickness = 310
+        sidebar.maximumThickness = 400
         sidebar.canCollapse = true
 
         let content = NSSplitViewController()
@@ -129,46 +147,70 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         contentSplit = content
         requestItem = request
         responseItem = response
-        applyPaneMinimums(compact: false)
+        applyPaneMinimums(stacked: false)
         return split
     }
 
     /// Side by side: request at least 320 wide, response 300, so sidebar + both still fit in the 900
     /// minimum and a one-step resize (window tiling, zoom) is never clamped before the layout flips.
     /// Stacked: each at least 200 high.
-    private func applyPaneMinimums(compact: Bool) {
-        requestItem?.minimumThickness = compact ? 200 : 320
-        responseItem?.minimumThickness = compact ? 200 : 300
+    private func applyPaneMinimums(stacked: Bool) {
+        requestItem?.minimumThickness = stacked ? 200 : 320
+        responseItem?.minimumThickness = stacked ? 200 : 300
     }
 
-    /// Switches between the regular and the compact layout when the window crosses ``compactWidth``.
+    /// Updates compact sidebar collapse and content split orientation (right vs bottom).
     func updateLayout(for width: CGFloat) {
         let compact = width < Self.compactWidth
-        guard compact != isCompact, let contentSplit else { return }
-        isCompact = compact
-        applyPaneMinimums(compact: compact)
+        if compact != isCompact {
+            isCompact = compact
+            if compact {
+                if let sidebarItem, !sidebarItem.isCollapsed {
+                    sidebarItem.isCollapsed = true
+                    collapsedSidebarForCompact = true
+                }
+            } else if collapsedSidebarForCompact {
+                sidebarItem?.isCollapsed = false
+                collapsedSidebarForCompact = false
+            }
+        }
+        applyContentOrientation()
+    }
+
+    private func applyContentOrientation() {
+        let shouldStack = AppSettings.shared.responseLayout == .bottom || isCompact
+        refreshLayoutToolbarItem()
+        guard shouldStack != isResponseStacked, let contentSplit else { return }
+        let previousStacked = isResponseStacked
+        isResponseStacked = shouldStack
+        applyPaneMinimums(stacked: shouldStack)
         let splitView = contentSplit.splitView
-        // Remember the ratio of the layout we leave, and restore the one we enter (default half).
-        // Only a ratio the user could have set: a visible, laid-out window (not the setup pass).
         if window?.isVisible == true, let first = splitView.arrangedSubviews.first {
             let length = splitView.isVertical ? splitView.bounds.width : splitView.bounds.height
             let size = splitView.isVertical ? first.frame.width : first.frame.height
-            if length > 300, size > 100 { splitFraction[!compact] = min(0.8, max(0.2, size / length)) }
+            if length > 300, size > 100 { splitFraction[previousStacked] = min(0.8, max(0.2, size / length)) }
         }
-        splitView.isVertical = !compact
+        splitView.isVertical = !shouldStack
         splitView.adjustSubviews()
-        let fraction = splitFraction[compact] ?? 0.5
+        let fraction = splitFraction[shouldStack] ?? 0.5
         pendingFraction = fraction
         DispatchQueue.main.async { [weak self] in self?.applyPendingFraction() }
-        if compact {
-            if let sidebarItem, !sidebarItem.isCollapsed {
-                sidebarItem.isCollapsed = true
-                collapsedSidebarForCompact = true
-            }
-        } else if collapsedSidebarForCompact {
-            sidebarItem?.isCollapsed = false
-            collapsedSidebarForCompact = false
-        }
+    }
+
+    @objc private func responseLayoutPreferenceChanged() {
+        applyContentOrientation()
+    }
+
+    private func refreshLayoutToolbarItem() {
+        guard let item = layoutToolbarItem else { return }
+        let layout = AppSettings.shared.responseLayout
+        item.image = NSImage(
+            systemSymbolName: layout.symbol,
+            accessibilityDescription: String(localized: "Response layout")
+        )
+        item.toolTip = layout == .right
+            ? String(localized: "Response on Right — click to move below (⌥⌘L)")
+            : String(localized: "Response at Bottom — click to move to the right (⌥⌘L)")
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -295,6 +337,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         static let environment = NSToolbarItem.Identifier("environment")
         static let identity = NSToolbarItem.Identifier("identity")
         static let sync = NSToolbarItem.Identifier("sync")
+        static let paneLayout = NSToolbarItem.Identifier("paneLayout")
         static let openServer = NSToolbarItem.Identifier("openServer")
         static let quickSwitch = NSToolbarItem.Identifier("quickSwitch")
         static let plugins = NSToolbarItem.Identifier("plugins")
@@ -303,7 +346,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, Item.environment, Item.identity, .space, Item.variables, Item.cookies, .flexibleSpace, Item.sync, .space, Item.quickSwitch, Item.openServer, Item.plugins]
+        [.toggleSidebar, .sidebarTrackingSeparator, Item.environment, Item.identity, .space, Item.variables, Item.cookies, .flexibleSpace, Item.sync, .space, Item.paneLayout, Item.quickSwitch, Item.openServer, Item.plugins]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -389,6 +432,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.target = self
             item.action = #selector(showCookies(_:))
             item.isBordered = true
+            return item
+        case Item.paneLayout:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = String(localized: "Layout")
+            item.paletteLabel = String(localized: "Response Layout")
+            item.target = self
+            item.action = #selector(toggleResponseLayout(_:))
+            item.isBordered = true
+            layoutToolbarItem = item
+            refreshLayoutToolbarItem()
             return item
         case Item.quickSwitch:
             let item = NSToolbarItem(itemIdentifier: id)
@@ -612,7 +665,48 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func send(_ sender: Any?) { model.send() }
 
+    @objc func sendAndSaveResponse(_ sender: Any?) { model.sendAndSaveResponse() }
+
+    @objc func sendAndCopyForAI(_ sender: Any?) { model.sendAndCopyForAI() }
+
+    @objc func sendAndCompareWithPrevious(_ sender: Any?) { model.sendAndCompareWithPrevious() }
+
+    @objc func saveResponse(_ sender: Any?) {
+        NotificationCenter.default.post(name: .speclySaveResponse, object: nil)
+    }
+
     @objc func stop(_ sender: Any?) { model.cancelSend() }
+
+    @objc func showCollectionsModule(_ sender: Any?) {
+        if sidebarItem?.isCollapsed == true { sidebarItem?.isCollapsed = false }
+        SpeclyHaptics.alignment()
+        withMotion(Motion.glide) { model.sidebarModule = .collections }
+    }
+
+    @objc func showEnvironmentsModule(_ sender: Any?) {
+        if sidebarItem?.isCollapsed == true { sidebarItem?.isCollapsed = false }
+        SpeclyHaptics.alignment()
+        withMotion(Motion.glide) { model.sidebarModule = .environments }
+    }
+
+    @objc func showHistoryModule(_ sender: Any?) {
+        if sidebarItem?.isCollapsed == true { sidebarItem?.isCollapsed = false }
+        SpeclyHaptics.alignment()
+        withMotion(Motion.glide) { model.sidebarModule = .history }
+    }
+
+    @objc func toggleResponseLayout(_ sender: Any?) {
+        SpeclyHaptics.alignment()
+        AppSettings.shared.responseLayout = AppSettings.shared.responseLayout == .right ? .bottom : .right
+    }
+
+    @objc func setResponseLayoutRight(_ sender: Any?) {
+        AppSettings.shared.responseLayout = .right
+    }
+
+    @objc func setResponseLayoutBottom(_ sender: Any?) {
+        AppSettings.shared.responseLayout = .bottom
+    }
 
     @objc func openServer(_ sender: Any?) {
         presentOpenServer(instant: false)

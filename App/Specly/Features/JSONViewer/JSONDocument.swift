@@ -17,6 +17,11 @@ final class JSONDocument: Sendable, Identifiable {
         let kind: TokenKind
     }
 
+    /// A subtle type/size chip shown next to a line when "Show types & sizes" is enabled.
+    struct LineTypeChip: Sendable, Hashable {
+        let label: String
+    }
+
     let id = UUID()
     let text: String
     /// UTF-16 length of `text`.
@@ -42,11 +47,16 @@ final class JSONDocument: Sendable, Identifiable {
     /// Shown line → source line of a folded region's start, for the gutter's fold marks.
     let foldedLines: Set<Int>
     private let regionCache = RegionCache()
+    private let typeChipCache = TypeChipCache()
+    /// Preserved type chips for folded lines (so a folded array still shows `array · 12`).
+    private let foldedLineChips: [Int: LineTypeChip]
 
     init(text: String, annotations: [LineAnnotation] = [], pointerLines: [String: Int] = [:],
-         sourceLines: [Int]? = nil, baseID: UUID? = nil, foldedLines: Set<Int> = []) {
+         sourceLines: [Int]? = nil, baseID: UUID? = nil, foldedLines: Set<Int> = [],
+         foldedLineChips: [Int: LineTypeChip] = [:]) {
         self.sourceLines = sourceLines
         self.foldedLines = foldedLines
+        self.foldedLineChips = foldedLineChips
         let start = Date()
         let units = Array(text.utf16)
         let (tokens, lines) = JSONTokenizer.scan(units)
@@ -67,6 +77,86 @@ final class JSONDocument: Sendable, Identifiable {
     /// One pass over the punctuation tokens, cached.
     var foldRegions: [Int: Int] {
         regionCache.value(for: self)
+    }
+
+    /// Type and size chips keyed by shown line (`object · 4`, `array · 2`, `string`, `number`, `bool`, `null`).
+    /// Computed lazily on first access in one linear pass over tokens.
+    var typeChips: [Int: LineTypeChip] {
+        typeChipCache.value(for: self)
+    }
+
+    fileprivate func computeTypeChips() -> [Int: LineTypeChip] {
+        struct Container {
+            let openLine: Int
+            let isObject: Bool
+            var count: Int
+        }
+
+        var chips: [Int: LineTypeChip] = foldedLineChips
+        var stack: [Container] = []
+        let units = Array(text.utf16)
+        var lineIndex = 0
+
+        for token in tokens {
+            let offset = Int(token.start)
+            while lineIndex + 1 < lineStarts.count, Int(lineStarts[lineIndex + 1]) <= offset {
+                lineIndex += 1
+            }
+            if foldedLines.contains(lineIndex) { continue }
+
+            switch token.kind {
+            case .punctuation:
+                guard offset < units.count else { continue }
+                switch units[offset] {
+                case 0x7B: // {
+                    if let last = stack.indices.last, !stack[last].isObject {
+                        stack[last].count += 1
+                    }
+                    stack.append(Container(openLine: lineIndex, isObject: true, count: 0))
+                case 0x5B: // [
+                    if let last = stack.indices.last, !stack[last].isObject {
+                        stack[last].count += 1
+                    }
+                    stack.append(Container(openLine: lineIndex, isObject: false, count: 0))
+                case 0x7D, 0x5D: // } or ]
+                    if let closed = stack.popLast() {
+                        let label = closed.isObject ? "object · \(closed.count)" : "array · \(closed.count)"
+                        chips[closed.openLine] = LineTypeChip(label: label)
+                    }
+                default:
+                    break
+                }
+            case .key:
+                if let last = stack.indices.last, stack[last].isObject {
+                    stack[last].count += 1
+                }
+            case .string:
+                if let last = stack.indices.last, !stack[last].isObject {
+                    stack[last].count += 1
+                }
+                if chips[lineIndex] == nil {
+                    chips[lineIndex] = LineTypeChip(label: "string")
+                }
+            case .number:
+                if let last = stack.indices.last, !stack[last].isObject {
+                    stack[last].count += 1
+                }
+                if chips[lineIndex] == nil {
+                    chips[lineIndex] = LineTypeChip(label: "number")
+                }
+            case .literal:
+                if let last = stack.indices.last, !stack[last].isObject {
+                    stack[last].count += 1
+                }
+                if chips[lineIndex] == nil {
+                    let isNull = offset < units.count && units[offset] == 0x6E // 'n'
+                    chips[lineIndex] = LineTypeChip(label: isNull ? "null" : "bool")
+                }
+            case .comment:
+                break
+            }
+        }
+        return chips
     }
 
     fileprivate func computeRegions() -> [Int: Int] {
@@ -108,7 +198,9 @@ final class JSONDocument: Sendable, Identifiable {
         var lines: [String] = []
         var sources: [Int] = []
         var shownFolds: Set<Int> = []
+        var foldedChips: [Int: LineTypeChip] = [:]
         var notes: [LineAnnotation] = []
+        let sourceChips = typeChips
         var line = 0
         var sourceToShown: [Int: Int] = [:]
         while line < lineCount {
@@ -119,6 +211,7 @@ final class JSONDocument: Sendable, Identifiable {
                 lines.append(lineText(line).replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression) + " … " + close)
                 sources.append(source)
                 shownFolds.insert(shown)
+                if let chip = sourceChips[line] { foldedChips[shown] = chip }
                 let inside = (line...end).compactMap { annotations[$0] }
                 if let first = inside.first {
                     let kind: LineAnnotation.Kind = inside.contains { $0.kind == .mismatch } ? .mismatch : first.kind
@@ -137,7 +230,8 @@ final class JSONDocument: Sendable, Identifiable {
         }
         let pointers = pointerLines.compactMapValues { sourceToShown[$0] }
         return JSONDocument(text: lines.joined(separator: "\n"), annotations: notes, pointerLines: pointers,
-                            sourceLines: sources, baseID: baseID, foldedLines: shownFolds)
+                            sourceLines: sources, baseID: baseID, foldedLines: shownFolds,
+                            foldedLineChips: foldedChips)
     }
 
     /// Line of a JSON pointer, or of its nearest ancestor that has one.
@@ -192,6 +286,20 @@ private final class RegionCache: @unchecked Sendable {
         if let regions { return regions }
         let computed = document.computeRegions()
         regions = computed
+        return computed
+    }
+}
+
+/// Caches line type/size chips per document (computed lazily only when the toggle is turned on).
+private final class TypeChipCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var chips: [Int: JSONDocument.LineTypeChip]?
+
+    func value(for document: JSONDocument) -> [Int: JSONDocument.LineTypeChip] {
+        lock.lock(); defer { lock.unlock() }
+        if let chips { return chips }
+        let computed = document.computeTypeChips()
+        chips = computed
         return computed
     }
 }

@@ -38,6 +38,8 @@ enum Motion {
     static let copyFeedbackDwell: Double = 1.6
     /// Dwell time before a status toast auto-dismisses.
     static let toastDwell: Double = 2.4
+    /// One-shot value-change background flash duration (`ValueFlash`).
+    static let flashDuration: Double = 0.60
 
     /// 120 ms: press, hover, tab switch, a response arriving (many times a day).
     static let fast = easeOut(fastDuration)
@@ -63,6 +65,10 @@ enum Motion {
     static let gentle = base
     /// Rare moments only (a collection built, spec changes applied): a small settle.
     static let land = Animation.spring(response: 0.3, dampingFraction: 0.86)
+    /// Knowns UI `native-motion` Glide spring: sheets, shared indicators, rail & tab glides.
+    static let glide = Animation.spring(duration: 0.36, bounce: 0.08)
+    /// Knowns UI `native-motion` Snappy spring: tactile toggles and quick state switches.
+    static let snappySpring = Animation.snappy(duration: 0.24, extraBounce: 0.0)
     /// Rare confirm pop with small overshoot (kn-motion).
     static let pop = Animation.spring(response: 0.3, dampingFraction: 0.6)
 

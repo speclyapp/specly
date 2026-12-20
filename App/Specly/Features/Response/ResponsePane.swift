@@ -8,6 +8,7 @@ struct ResponsePane: View {
     private enum SpecTabMode: Hashable {
         case check
         case contract
+        case schema
     }
 
     @Bindable var model: AppModel
@@ -59,6 +60,15 @@ struct ResponsePane: View {
                     tone: .ok,
                     key: "copy-for-ai"
                 )
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .speclySaveResponse)) { _ in
+            guard case .loaded(let sample, _) = model.response else { return }
+            saveResponse(sample)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .speclyOpenResponseDiff)) { _ in
+            if model.defaultDiffPair() != nil {
+                showingDiffSheet = true
             }
         }
         .sheet(item: $model.saveVariable) { request in
@@ -217,7 +227,7 @@ struct ResponsePane: View {
             )
             // The verdict sits right above the body whose lines it marks, not at the far end
             // of the pane.
-            let findingKey = "\(model.selectedRequestID ?? "")|\(sample.statusCode)|\(sample.issues.map(\.message).joined(separator: ";"))"
+            let findingKey = "\(model.selectedRequestID)|\(sample.statusCode)|\(sample.issues.map(\.message).joined(separator: ";"))"
             SpecCheckStrip(
                 sample: sample,
                 openSpec: {
@@ -228,7 +238,7 @@ struct ResponsePane: View {
                 },
                 ignoreFindings: {
                     withMotion(Motion.fast) {
-                        ignoredFindingKeys.insert(findingKey)
+                        _ = ignoredFindingKeys.insert(findingKey)
                     }
                     model.reloadToasts.push(
                         String(localized: "Findings ignored"),
@@ -274,6 +284,21 @@ struct ResponsePane: View {
                     ScrollView { TimelineDetail(phases: sample.timeline, requestHead: sample.requestHead, connection: sample.connection, compact: true,
                                                   authSteps: sample.authSteps, resent: sample.resent, stillUnauthorized: sample.stillUnauthorized,
                                                   captures: sample.captures).padding(Space.l) }
+                case .console:
+                    ResponseConsoleView(
+                        sample: sample,
+                        editScripts: model.isLive && model.authStore != nil ? {
+                            withMotion(Motion.fast) { model.requestTab = .tests }
+                        } : nil,
+                        onCopied: {
+                            model.reloadToasts.push(
+                                String(localized: "Copied console output"),
+                                symbol: "doc.on.doc",
+                                tone: .ok,
+                                key: "copy-console"
+                            )
+                        }
+                    )
                 case .spec:
                     specTabContent(sample: sample)
                 case .tests:
@@ -292,29 +317,58 @@ struct ResponsePane: View {
 
     @ViewBuilder
     private func specTabContent(sample: ResponseDisplay) -> some View {
-        if let context = liveSpecContext {
-            let issueCount = sample.issues.isEmpty ? nil : (sample.totalIssueCount ?? sample.issues.count)
-            let issueTone: Tone = sample.issues.isEmpty ? .neutral : (sample.hasWarningsOnly ? .warn : .bad)
-            VStack(spacing: 0) {
-                HStack(spacing: Space.s) {
-                    SpeclySegmented(selection: $specTabMode, items: [
-                        .init(value: .check, title: String(localized: "Check"), count: issueCount, tone: issueTone),
-                        .init(value: .contract, title: String(localized: "Contract")),
-                    ], compact: true)
-                    .fixedSize()
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, Space.m)
-                .padding(.vertical, Space.s)
-                Divider().overlay(Palette.line.color)
+        let issueCount = sample.issues.isEmpty ? nil : (sample.totalIssueCount ?? sample.issues.count)
+        let issueTone: Tone = sample.issues.isEmpty ? .neutral : (sample.hasWarningsOnly ? .warn : .bad)
+        let hasContract = liveSpecContext != nil
+        let schemaCount: Int? = model.hasCustomSchemaForSelectedRequest ? 1 : nil
 
-                switch specTabMode {
-                case .check:
+        VStack(spacing: 0) {
+            HStack(spacing: Space.s) {
+                SpeclySegmented(selection: $specTabMode, items: [
+                    .init(value: .check, title: String(localized: "Check"), count: issueCount, tone: issueTone),
+                ] + (hasContract ? [
+                    .init(value: .contract, title: String(localized: "Contract")),
+                ] : []) + [
+                    .init(value: .schema, title: String(localized: "Schema"), count: schemaCount, tone: schemaCount != nil ? .ok : .neutral),
+                ], compact: true)
+                .fixedSize()
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Space.m)
+            .padding(.vertical, Space.s)
+            Divider().overlay(Palette.line.color)
+
+            switch specTabMode {
+            case .check:
+                if hasContract || model.hasCustomSchemaForSelectedRequest {
                     LiveSpecCheckView(
                         sample: sample,
-                        openContract: { withMotion(Motion.fast) { specTabMode = .contract } }
+                        openContract: {
+                            withMotion(Motion.fast) {
+                                specTabMode = hasContract ? .contract : .schema
+                            }
+                        }
                     )
-                case .contract:
+                } else if !model.isLive {
+                    DriftView(compact: true)
+                } else {
+                    VStack(spacing: Space.m) {
+                        Image(systemName: "checkmark.shield")
+                            .font(.system(size: 26, weight: .light))
+                            .foregroundStyle(Palette.faint.color)
+                            .accessibilityHidden(true)
+                        Text("No OpenAPI spec attached to this request")
+                            .font(Typo.callout)
+                            .foregroundStyle(Palette.muted.color)
+                        Button("Add JSON Schema") {
+                            withMotion(Motion.fast) { specTabMode = .schema }
+                        }
+                        .buttonStyle(.specly(.secondary, size: .small))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            case .contract:
+                if let context = liveSpecContext {
                     SpecPreviewView(
                         live: context.live,
                         operation: context.operation,
@@ -323,38 +377,53 @@ struct ResponsePane: View {
                         }
                     )
                 }
+            case .schema:
+                ScrollView {
+                    RequestSchemaEditorView(
+                        model: model,
+                        onValidated: {
+                            withMotion(Motion.fast) { specTabMode = .check }
+                        },
+                        onToast: { title, tone in
+                            model.reloadToasts.push(title, symbol: "checkmark.shield", tone: tone, key: "spec-schema")
+                        }
+                    )
+                    .padding(Space.m)
+                }
             }
-        } else if !model.isLive {
-            DriftView(compact: true)
-        } else {
-            VStack(spacing: Space.s) {
-                Text("No OpenAPI spec attached to this request")
-                    .font(Typo.callout)
-                    .foregroundStyle(Palette.muted.color)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private func tabs(sample: ResponseDisplay) -> some View {
-        let showsSpecTab = !model.isLive || liveSpecContext != nil
         let specCount: Int? = sample.issues.isEmpty ? nil : (sample.totalIssueCount ?? sample.issues.count)
         let specTone: Tone = sample.issues.isEmpty ? .neutral : (sample.hasWarningsOnly ? .warn : .bad)
+        let consoleBadge = ResponseConsoleView.tabBadge(for: sample)
         let showsTestsTab = sample.scriptSummary?.hasOutput == true || (model.isLive && !model.currentScripts.isEmpty)
         let testsCount = sample.scriptSummary?.tabBadgeCount
         let testsTone = sample.scriptSummary?.pillTone ?? .neutral
 
-        return HStack {
+        return HStack(spacing: Space.xs) {
             SpeclySegmented(selection: $model.responseTab, items: [
                 .init(value: .body, title: String(localized: "Body")),
                 .init(value: .headers, title: String(localized: "Headers"), count: sample.headers.count),
                 .init(value: .timeline, title: String(localized: "Timeline")),
-            ] + (showsSpecTab ? [
+                .init(value: .console, title: String(localized: "Console"), count: consoleBadge.count, tone: consoleBadge.tone),
                 .init(value: .spec, title: String(localized: "Spec"), count: specCount, tone: specTone),
-            ] : []) + (showsTestsTab ? [
+            ] + (showsTestsTab ? [
                 .init(value: .tests, title: String(localized: "Tests"), count: testsCount, tone: testsTone),
             ] : []))
             Spacer()
+            ActionMorphButton(
+                title: String(localized: "Save"),
+                doneTitle: String(localized: "Saved"),
+                systemImage: "square.and.arrow.down",
+                kind: .ghost,
+                size: .small,
+                helpText: String(localized: "Save response body to file (⇧⌘S)")
+            ) {
+                saveResponse(sample)
+            }
+            .accessibilityLabel(String(localized: "Save response to file"))
             CopyActionButton(
                 symbol: "doc.on.doc",
                 kind: .ghost,
@@ -371,6 +440,22 @@ struct ResponsePane: View {
         }
         .padding(.horizontal, Space.m)
         .padding(.bottom, Space.s)
+    }
+
+    @discardableResult
+    private func saveResponse(_ sample: ResponseDisplay) -> Bool {
+        let baseName = model.selectedRequest?.path ?? model.selectedRequestID
+        if let filename = ResponseFileSaver.save(sample: sample, suggestedBaseName: baseName) {
+            model.reloadToasts.push(
+                String(localized: "Saved response"),
+                detail: filename,
+                symbol: "square.and.arrow.down",
+                tone: .ok,
+                key: "save-response"
+            )
+            return true
+        }
+        return false
     }
 
     private func largeBody(document: JSONDocument, large: LargeJSON.Result, seconds: Double) -> some View {
@@ -448,6 +533,7 @@ struct ResponseHeader: View {
                        text: "\(sample.statusCode) \(sample.statusText.isEmpty ? HTTPStatusText.phrase(sample.statusCode) : sample.statusText)",
                        showsDot: false, monospacedDigits: true)
                 .fixedSize()
+                .valueFlash(trigger: "\(sample.statusCode)-\(sample.durationMs)-\(sample.sizeBytes)")
             // Rolling numeric latency & size odometers (Zero-CLS, monospaced digits).
             RollingMetricReadout(
                 symbol: "clock",

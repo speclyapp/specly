@@ -12,6 +12,36 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Keep the titlebar safe area (traffic lights + sidebar toggle) one unbroken surface;
+            // the module rail and its vertical hairline begin cleanly below the titlebar.
+            Rectangle()
+                .fill(Palette.line.color)
+                .frame(height: 1)
+            HStack(spacing: 0) {
+                SidebarModuleRail(model: model)
+                Rectangle()
+                    .fill(Palette.line.color)
+                    .frame(width: 1)
+                Group {
+                    switch model.sidebarModule {
+                    case .collections:
+                        collectionsContent
+                    case .environments:
+                        EnvironmentsSidebarView(model: model)
+                    case .history:
+                        HistorySidebarView(model: model)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        // Owner decision (round 8): the sidebar is opaque, Palette.sidebar in light and dark, so the
+        // desktop wallpaper never tints it. Drawn under the toolbar too (full-size content view).
+        .background(Palette.sidebar.color.ignoresSafeArea())
+    }
+
+    private var collectionsContent: some View {
+        VStack(spacing: 0) {
             header
             if model.isLive && model.live == nil {
                 emptyState
@@ -23,9 +53,6 @@ struct SidebarView: View {
             Divider().overlay(Palette.line.color)
             SidebarBottomBar(model: model, filter: $model.sidebarFilter)
         }
-        // Owner decision (round 8): the sidebar is opaque, Palette.sidebar in light and dark, so the
-        // desktop wallpaper never tints it. Drawn under the toolbar too (full-size content view).
-        .background(Palette.sidebar.color.ignoresSafeArea())
     }
 
     private var emptyState: some View {
@@ -172,11 +199,17 @@ struct SidebarView: View {
     }
 
     private var header: some View {
-        HStack(spacing: Space.s) {
+        let countLabel = model.endpointCount == 1
+            ? String(localized: "1 endpoint")
+            : String(localized: "\(model.endpointCount) endpoints")
+        let subtitleAddress = (serverText + model.sharedPathPrefix).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return HStack(spacing: Space.s) {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(Theme.shared.accent.base.color.gradient)
                 .frame(width: 26, height: 26)
                 .overlay(Text(verbatim: String(collectionName.prefix(1)).uppercased()).font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(Theme.shared.accent.onAccent.color))
+                .fixedSize()
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -184,15 +217,27 @@ struct SidebarView: View {
                     .font(Typo.heading)
                     .foregroundStyle(Palette.ink.color)
                     .lineLimit(1)
-                HostText(address: serverText + model.sharedPathPrefix,
-                         suffix: String(localized: " · \(model.endpointCount) endpoints"),
-                         font: NSFont.systemFont(ofSize: 11))
-                    .help(model.isLive ? model.baseURL + model.sharedPathPrefix : serverText)
-                    .foregroundStyle(Palette.muted.color)
+                    .truncationMode(.tail)
+                    .help(collectionName)
+                if subtitleAddress.isEmpty {
+                    Text(verbatim: countLabel)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted.color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } else {
+                    HostText(address: subtitleAddress,
+                             suffix: " · \(countLabel)",
+                             font: NSFont.systemFont(ofSize: 11))
+                        .help(model.isLive ? model.baseURL + model.sharedPathPrefix : serverText)
+                        .foregroundStyle(Palette.muted.color)
+                }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
 
-            Menu {
+            HStack(spacing: 2) {
+                Menu {
                 Button {
                     NSApp.sendAction(#selector(MainWindowController.closeWorkspaceAndShowWelcome(_:)), to: nil, from: nil)
                 } label: {
@@ -252,6 +297,7 @@ struct SidebarView: View {
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
+            .tint(Palette.muted.color)
             .fixedSize()
             .help(String(localized: "Switch workspace or open another API"))
 
@@ -265,8 +311,12 @@ struct SidebarView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .fixedSize()
             .help(String(localized: "Back to Welcome (⇧⌘W)"))
             .accessibilityLabel(String(localized: "Back to Welcome"))
+            }
+            .fixedSize()
+            .layoutPriority(1)
         }
         .padding(.horizontal, Space.m)
         .padding(.top, Space.s)
@@ -323,7 +373,6 @@ struct RowSelectionBackground: View {
 private struct SidebarBottomBar: View {
     @Bindable var model: AppModel
     @Binding var filter: String
-    @FocusState private var filterFocused: Bool
 
     var body: some View {
         HStack(spacing: Space.xs) {
@@ -363,29 +412,11 @@ private struct SidebarBottomBar: View {
             .help("Delete the selected request")
             .accessibilityLabel("Delete")
 
-            HStack(spacing: 4) {
-                Image(systemName: "line.3.horizontal.decrease.circle")
-                    .foregroundStyle(filter.isEmpty ? Palette.faint.color : Theme.shared.accent.base.color)
-                    .accessibilityHidden(true)
-                TextField("Filter", text: $filter)
-                    .textFieldStyle(.plain)
-                    .font(Typo.callout)
-                    .focused($filterFocused)
-                    .noWritingTools()
-                    .accessibilityLabel("Filter requests")
-                if !filter.isEmpty {
-                    Button { filter = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(Palette.faint.color)
-                        .help("Clear filter")
-                        .accessibilityLabel("Clear filter")
-                }
-            }
-            .padding(.horizontal, 6)
-            .frame(height: 22)
-            .background(Palette.raised.color.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.s - 1, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.s - 1, style: .continuous)
-                .strokeBorder(filterFocused ? Theme.shared.accent.base.color : Palette.line.color, lineWidth: filterFocused ? 1.5 : 1))
+            SpeclyFilterField(
+                text: $filter,
+                placeholder: "Filter",
+                accessibilityLabel: "Filter requests"
+            )
         }
         .font(.system(size: 13, weight: .medium))
         .foregroundStyle(Palette.muted.color)

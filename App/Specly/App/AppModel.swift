@@ -28,7 +28,7 @@ final class AppModel {
     }
 
     enum ResponseTab: String, CaseIterable, Hashable {
-        case body, headers, timeline, spec, tests
+        case body, headers, timeline, spec, tests, console
 
         var title: String {
             switch self {
@@ -37,12 +37,13 @@ final class AppModel {
             case .timeline: "Timeline"
             case .spec: "Spec"
             case .tests: "Tests"
+            case .console: "Console"
             }
         }
     }
 
     enum RequestTab: String, CaseIterable, Hashable {
-        case params, headers, auth, body, captures, tests
+        case params, headers, auth, body, schema, captures, tests
 
         var title: String {
             switch self {
@@ -50,10 +51,54 @@ final class AppModel {
             case .headers: "Headers"
             case .auth: "Auth"
             case .body: "Body"
+            case .schema: "Schema"
             case .captures: "Captures"
             case .tests: "Tests"
             }
         }
+    }
+
+    enum SidebarModule: String, CaseIterable, Hashable {
+        case collections, environments, history
+
+        var title: String {
+            switch self {
+            case .collections: String(localized: "Collections")
+            case .environments: String(localized: "Environments")
+            case .history: String(localized: "History")
+            }
+        }
+
+        var shortTitle: String {
+            switch self {
+            case .collections: String(localized: "API")
+            case .environments: String(localized: "Envs")
+            case .history: String(localized: "History")
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .collections: "square.stack.3d.up"
+            case .environments: "server.rack"
+            case .history: "clock.arrow.circlepath"
+            }
+        }
+
+        var activeSymbol: String {
+            switch self {
+            case .collections: "square.stack.3d.up.fill"
+            case .environments: "server.rack"
+            case .history: "clock.arrow.circlepath"
+            }
+        }
+    }
+
+    enum PostSendAction: Equatable {
+        case none
+        case saveResponse
+        case copyForAI
+        case compareWithPrevious
     }
 
     enum SpecSync: Equatable {
@@ -89,6 +134,20 @@ final class AppModel {
     var specChangesApplied = false
     /// Text in the sidebar filter field.
     var sidebarFilter = ""
+    /// Active left sidebar module (Collections, Environments, History).
+    var sidebarModule: SidebarModule = .collections
+    /// Text in the History sidebar filter field.
+    var historyFilter = ""
+    /// Currently selected row in the History sidebar module.
+    var selectedHistoryID: UUID?
+    /// Persisted request history metadata and in-memory recent response snapshots.
+    let historyStore: RequestHistoryStore
+    /// Callback invoked when the user switches environment from the sidebar module so window chrome stays synced.
+    @ObservationIgnored var onEnvironmentSelected: (() -> Void)?
+    /// Standalone JSON Schemas in mock/in-memory mode (live mode persists via `authStore`).
+    var customSchemas: [String: String] = [:]
+    /// Pending secondary action attached to a split-button `Send ▾` invocation.
+    private var pendingPostSendAction: PostSendAction = .none
     /// Sidebar tag groups the user collapsed.
     var collapsedGroups: Set<String> = []
     private var lastSendResult: SpecStatus?
@@ -169,6 +228,7 @@ final class AppModel {
 
     init(mode: Mode = .live) {
         self.mode = mode
+        self.historyStore = RequestHistoryStore(seedMock: mode == .mock)
         if mode == .live { selectedRequestID = "" }
     }
 
@@ -248,13 +308,38 @@ final class AppModel {
         let mode = backend
         Task { @MainActor in
             if !instant { try? await Task.sleep(for: .milliseconds(380)) }
-            let sample = MockData.response(for: mode)
-            let document = JSONDocument(text: sample.body, annotations: sample.annotations)
-            self.lastSendResult = sample.issues.isEmpty ? .ok : .bad
+            let baseSample = MockData.response(for: mode)
+            let customSchema = self.currentCustomSchema.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sample: ResponseDisplay
+            let document: JSONDocument
+            if !customSchema.isEmpty {
+                (sample, document) = ExchangePresenter.revalidate(display: baseSample, schemaText: customSchema)
+            } else {
+                sample = baseSample
+                document = JSONDocument(text: baseSample.body, annotations: baseSample.annotations)
+            }
+            let spec: SpecStatus = sample.issues.isEmpty ? .ok : .bad
+            self.lastSendResult = spec
             self.recordResponseSnapshot(for: self.selectedRequestID, sample: sample)
+            let item = self.selectedRequest
+            let path = item?.path ?? "/users/{id}"
+            self.historyStore.record(
+                operationID: self.selectedRequestID,
+                method: item?.method ?? .GET,
+                path: path,
+                url: "http://\(MockData.serverURL)\(path)",
+                title: item?.title,
+                environmentName: self.environment.name,
+                statusCode: sample.statusCode,
+                durationMs: sample.durationMs,
+                sizeBytes: sample.sizeBytes,
+                specStatus: spec,
+                snapshot: (sample, document)
+            )
             withMotion(Motion.fast) {
                 self.response = .loaded(sample, document)
             }
+            self.completePostSendAction(with: sample)
         }
     }
 
@@ -630,6 +715,7 @@ final class AppModel {
         } else {
             baseURL = name
         }
+        onEnvironmentSelected?()
         Task { await refreshTokenStatus() }
     }
 
@@ -1009,6 +1095,7 @@ final class AppModel {
 
     /// Cancels an in-flight send (⌘.).
     func cancelSend() {
+        pendingPostSendAction = .none
         sendTask?.cancel()
         cancelActiveSSEStream()
         // A browser sign-in waits on its own: stop it too.
@@ -1172,8 +1259,9 @@ final class AppModel {
                     return
                 }
                 let record = result.response
+                let customSchema = self.currentCustomSchema.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
                 var (display, document) = await Task.detached(priority: .userInitiated) {
-                    ExchangePresenter.present(record: record, operationID: id, api: live)
+                    ExchangePresenter.present(record: record, operationID: id, api: live, customSchema: customSchema)
                 }.value
                 display.authSteps = result.authExchanges.enumerated().map { AuthStep(index: $0.offset, exchange: $0.element) }
                 display.resent = result.resent
@@ -1194,13 +1282,30 @@ final class AppModel {
                     : display.mismatchCount > 0 ? .bad : display.issues.isEmpty ? .ok : .warn
                 self.lastResults[id] = (record.status, spec)
                 self.recordResponseSnapshot(for: id, sample: display, durationMs: record.timings.total)
+                let item = self.groups.lazy.flatMap(\.items).first { $0.id == id }
+                let historyMethod = HTTPMethod(rawValue: activeRequest.method.uppercased()) ?? item?.method ?? .GET
+                self.historyStore.record(
+                    operationID: id,
+                    method: historyMethod,
+                    path: item?.path ?? URL(string: activeRequest.url)?.path.nilIfEmpty ?? activeRequest.url,
+                    url: activeRequest.url,
+                    title: item?.title,
+                    environmentName: self.snapshotEnvironmentLabel() ?? self.baseURL,
+                    statusCode: record.status,
+                    durationMs: display.durationMs,
+                    sizeBytes: display.sizeBytes,
+                    specStatus: spec,
+                    snapshot: (display, document)
+                )
                 if live.hasSpec, spec != .none {
                     let target = live.specURL.isFileURL ? live.specURL.standardizedFileURL.path : live.sourceURL.absoluteString
                     RecentsStore.shared.updateStatus(spec, forTarget: target)
                 }
                 withMotion(Motion.fast) { self.setResponse(.loaded(display, document), for: id) }
+                self.completePostSendAction(with: display)
                 await self.refreshTokenStatus()
             } catch let error as TransportError {
+                self?.pendingPostSendAction = .none
                 if let sseSession = attachedSSE.get() {
                     sseSession.failAttached(message: error.message, cancelled: error.code == .cancelled)
                     return
@@ -1209,13 +1314,32 @@ final class AppModel {
                     self?.headerSendIssues[issue.name.lowercased()] = issue.message
                 }
                 let message = Self.bodyFileMessage(error) ?? error.message
+                if let self, error.code != .cancelled {
+                    let item = self.groups.lazy.flatMap(\.items).first { $0.id == id }
+                    self.historyStore.record(
+                        operationID: id,
+                        method: HTTPMethod(rawValue: activeRequest.method.uppercased()) ?? item?.method ?? .GET,
+                        path: item?.path ?? activeRequest.url,
+                        url: activeRequest.url,
+                        title: item?.title,
+                        environmentName: self.snapshotEnvironmentLabel() ?? self.baseURL,
+                        statusCode: nil,
+                        durationMs: nil,
+                        sizeBytes: nil,
+                        specStatus: .none,
+                        errorMessage: message
+                    )
+                }
                 self?.setResponse(.failed(code: error.code.rawValue, message: message, url: activeRequest.url), for: id)
                 self?.noteSendCouldNotConnect(error.code.rawValue)
             } catch let error as AuthError {
+                self?.pendingPostSendAction = .none
                 self?.setResponse(.failed(code: "auth." + error.code.rawValue, message: error.message, url: error.response?.sent.url ?? activeRequest.url), for: id)
             } catch let error as ResolutionError {
+                self?.pendingPostSendAction = .none
                 self?.setResponse(.failed(code: "auth.missing", message: LiveAuth.message(for: error, identity: identity), url: activeRequest.url), for: id)
             } catch {
+                self?.pendingPostSendAction = .none
                 self?.setResponse(.failed(code: "error", message: String(describing: error), url: activeRequest.url), for: id)
             }
         }
@@ -1617,6 +1741,146 @@ final class AppModel {
             }
         }
         responseSnapshots = kept
+    }
+
+    // MARK: Standalone JSON Schema
+
+    var currentCustomSchema: String {
+        get {
+            guard !selectedRequestID.isEmpty else { return "" }
+            if let authStore {
+                return authStore.customSchema(operation: selectedRequestID)
+            }
+            return customSchemas[selectedRequestID] ?? ""
+        }
+        set {
+            guard !selectedRequestID.isEmpty else { return }
+            if let authStore {
+                authStore.setCustomSchema(newValue, operation: selectedRequestID)
+            } else {
+                if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    customSchemas.removeValue(forKey: selectedRequestID)
+                } else {
+                    customSchemas[selectedRequestID] = newValue
+                }
+            }
+        }
+    }
+
+    var hasCustomSchemaForSelectedRequest: Bool {
+        !currentCustomSchema.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Re-validates the currently displayed response against the standalone JSON Schema immediately.
+    func validateCurrentResponseWithCustomSchema() {
+        guard case let .loaded(sample, _) = response else { return }
+        let schemaText = currentCustomSchema.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !schemaText.isEmpty else { return }
+        let (updated, document) = ExchangePresenter.revalidate(display: sample, schemaText: schemaText)
+        let spec: SpecStatus = updated.unchecked && updated.issues.isEmpty ? .none
+            : updated.mismatchCount > 0 ? .bad : updated.issues.isEmpty ? .ok : .warn
+        if isLive, !selectedRequestID.isEmpty {
+            lastResults[selectedRequestID] = (updated.statusCode, spec)
+            responses[selectedRequestID] = .loaded(updated, document)
+        } else {
+            lastSendResult = spec
+        }
+        withMotion(Motion.fast) {
+            response = .loaded(updated, document)
+        }
+    }
+
+    // MARK: History Sidebar
+
+    var filteredHistoryEntries: [RequestHistoryEntry] {
+        let query = historyFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return historyStore.entries }
+        return historyStore.entries.filter { entry in
+            let codeText = entry.statusCode.map(String.init) ?? ""
+            return "\(entry.methodRaw) \(entry.path) \(entry.url) \(entry.title ?? "") \(entry.environmentName) \(codeText)"
+                .lowercased()
+                .contains(query)
+        }
+    }
+
+    func selectHistoryEntry(_ entry: RequestHistoryEntry) {
+        selectedHistoryID = entry.id
+        if groups.lazy.flatMap(\.items).contains(where: { $0.id == entry.operationID }) {
+            selectedRequestID = entry.operationID
+        }
+        if let snapshot = historyStore.snapshot(for: entry.id) {
+            withMotion(Motion.fast) {
+                response = .loaded(snapshot.0, snapshot.1)
+            }
+        } else if let errorMessage = entry.errorMessage {
+            withMotion(Motion.fast) {
+                response = .failed(code: "history", message: errorMessage, url: entry.url)
+            }
+        }
+    }
+
+    // MARK: Split-Button Send Secondary Actions
+
+    /// True when this endpoint already has a recorded response snapshot to compare a new send against.
+    var hasComparableResponse: Bool {
+        currentResponseSnapshot != nil || !snapshotsForCurrentComparison.isEmpty
+    }
+
+    func sendAndSaveResponse() {
+        pendingPostSendAction = .saveResponse
+        send()
+    }
+
+    func sendAndCopyForAI() {
+        pendingPostSendAction = .copyForAI
+        send()
+    }
+
+    func sendAndCompareWithPrevious() {
+        pendingPostSendAction = .compareWithPrevious
+        send()
+    }
+
+    private func completePostSendAction(with sample: ResponseDisplay) {
+        let action = pendingPostSendAction
+        pendingPostSendAction = .none
+        switch action {
+        case .none:
+            break
+        case .saveResponse:
+            let baseName = selectedRequest?.path ?? selectedRequestID
+            if let filename = ResponseFileSaver.save(sample: sample, suggestedBaseName: baseName) {
+                reloadToasts.push(
+                    String(localized: "Saved response"),
+                    detail: filename,
+                    symbol: "square.and.arrow.down",
+                    tone: .ok,
+                    key: "save-response"
+                )
+            }
+        case .copyForAI:
+            if AICopyBridge.copyForAI(model: self, sample: sample) {
+                reloadToasts.push(
+                    String(localized: "Copied for AI"),
+                    detail: String(localized: "Secrets redacted"),
+                    symbol: "doc.on.doc",
+                    tone: .ok,
+                    key: "copy-for-ai"
+                )
+            }
+        case .compareWithPrevious:
+            if canCompareCurrentResponse {
+                NotificationCenter.default.post(name: .speclyOpenResponseDiff, object: nil)
+            } else {
+                reloadToasts.push(
+                    String(localized: "Saved baseline snapshot"),
+                    detail: String(localized: "Send again to compare with previous"),
+                    symbol: "arrow.left.arrow.right",
+                    tone: .neutral,
+                    key: "compare-baseline"
+                )
+            }
+        }
     }
 }
 

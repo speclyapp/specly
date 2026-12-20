@@ -20,11 +20,18 @@ final class JSONTextView: NSTextView {
     var onFilterShortcut: () -> Void = {}
     /// "Save as Variable…" on a value's context menu, with its JSON pointer. Nil: no such item.
     var onSaveAsVariable: ((String) -> Void)?
+    /// Shows compact type and size chips (`object · 4`, `array · 2`, `string`, `number`) after each line.
+    var showsTypeChips: Bool = false {
+        didSet {
+            if oldValue != showsTypeChips { needsDisplay = true }
+        }
+    }
     /// UTF-16 ranges already coloured. Temporary attributes persist, so each range is coloured once.
     private var coloured = IndexSet()
 
     private static let codeFont = Typo.nsCode()
     private static let noteFont = Typo.nsUI(size: 11, weight: .semibold)
+    private static let chipFont = Typo.nsDigits(size: 10, weight: .medium)
 
     /// Makes a scroll view holding a configured viewer and line-number ruler.
     static func makeScrollView() -> NSScrollView {
@@ -233,42 +240,90 @@ final class JSONTextView: NSTextView {
         NSPasteboard.general.setString(JSONDocument.strippingGhostLines(text), forType: .string)
     }
 
-    // MARK: Inline spec annotations
+    // MARK: Inline spec annotations & optional type/size chips
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard let document, !document.annotations.isEmpty, let layoutManager else { return }
+        guard let document, let layoutManager else { return }
+        let hasAnnotations = !document.annotations.isEmpty
+        let chips = showsTypeChips ? document.typeChips : [:]
+        guard hasAnnotations || !chips.isEmpty else { return }
+
         let visible = visibleCharacterRange(padding: 0)
         let firstLine = document.line(containing: visible.location)
         let lastLine = document.line(containing: visible.location + visible.length)
         guard firstLine <= lastLine else { return }
+
         for line in firstLine...lastLine {
-            guard let note = document.annotations[line] else { continue }
+            let note = document.annotations[line]
+            let chip = chips[line]
+            guard note != nil || chip != nil else { continue }
             let charIndex = Int(document.lineStarts[line])
             guard charIndex < document.length else { continue }
-            let glyph = layoutManager.glyphIndexForCharacter(at: charIndex)
+            let glyph = layoutManager.glyphIndexForCharacter(at: glyphSafeIndex(charIndex, length: document.length))
             var lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             lineRect.origin.y += textContainerOrigin.y
             lineRect.origin.x = visibleRect.minX
             lineRect.size.width = visibleRect.width
             guard lineRect.intersects(rect) else { continue }
 
-            let tone = note.kind == .warning ? Palette.warn : Palette.bad
-            let soft = note.kind == .warning ? Palette.warnSoft : Palette.badSoft
-            soft.nsColor.setFill()
-            lineRect.fill()
-            tone.nsColor.setFill()
-            NSRect(x: lineRect.minX, y: lineRect.minY, width: 3, height: lineRect.height).fill()
+            var rightLimitX = lineRect.maxX - 12
 
-            let label = NSAttributedString(string: note.note, attributes: [
-                .font: Self.noteFont,
-                .foregroundColor: tone.nsColor,
-            ])
-            let size = label.size()
-            label.draw(at: NSPoint(
-                x: lineRect.maxX - size.width - 12,
-                y: lineRect.minY + (lineRect.height - size.height) / 2))
+            if let note {
+                let tone = note.kind == .warning ? Palette.warn : Palette.bad
+                let soft = note.kind == .warning ? Palette.warnSoft : Palette.badSoft
+                soft.nsColor.setFill()
+                lineRect.fill()
+                tone.nsColor.setFill()
+                NSRect(x: lineRect.minX, y: lineRect.minY, width: 3, height: lineRect.height).fill()
+
+                let label = NSAttributedString(string: note.note, attributes: [
+                    .font: Self.noteFont,
+                    .foregroundColor: tone.nsColor,
+                ])
+                let size = label.size()
+                let noteX = lineRect.maxX - size.width - 12
+                label.draw(at: NSPoint(
+                    x: noteX,
+                    y: lineRect.minY + (lineRect.height - size.height) / 2))
+                rightLimitX = noteX - 10
+            }
+
+            if let chip {
+                let usedRect = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+                let chipAttr = NSAttributedString(string: chip.label, attributes: [
+                    .font: Self.chipFont,
+                    .foregroundColor: Palette.muted.nsColor,
+                ])
+                let textSize = chipAttr.size()
+                let padX: CGFloat = 5
+                let pillWidth = ceil(textSize.width) + padX * 2
+                let pillHeight = min(lineRect.height - 2, ceil(textSize.height) + 2)
+                let pillX = textContainerOrigin.x + usedRect.maxX + 10
+                if pillX + pillWidth <= rightLimitX {
+                    let pillRect = NSRect(
+                        x: pillX,
+                        y: lineRect.minY + (lineRect.height - pillHeight) / 2,
+                        width: pillWidth,
+                        height: pillHeight
+                    )
+                    let path = NSBezierPath(roundedRect: pillRect, xRadius: Radius.xs, yRadius: Radius.xs)
+                    Palette.selection.nsColor.withAlphaComponent(0.75).setFill()
+                    path.fill()
+                    Palette.line.nsColor.withAlphaComponent(0.7).setStroke()
+                    path.lineWidth = 0.5
+                    path.stroke()
+                    chipAttr.draw(at: NSPoint(
+                        x: pillRect.minX + padX,
+                        y: pillRect.minY + (pillRect.height - textSize.height) / 2
+                    ))
+                }
+            }
         }
+    }
+
+    private func glyphSafeIndex(_ charIndex: Int, length: Int) -> Int {
+        max(0, min(charIndex, max(0, length - 1)))
     }
 
     /// Scrolls so the given line is in the upper third of the view.

@@ -10,11 +10,23 @@ enum ExchangePresenter {
     /// Strip shows at most this many rows; the rest is "and N more".
     static let stripLimit = 6
 
-    static func present(record: ResponseRecord, operationID: String?, api: LiveAPI) -> (ResponseDisplay, JSONDocument) {
+    static func present(
+        record: ResponseRecord,
+        operationID: String?,
+        api: LiveAPI,
+        customSchema: String? = nil
+    ) -> (ResponseDisplay, JSONDocument) {
         let operation = operationID.flatMap { api.operations[$0] }
         let contentType = record.headers.first(named: "content-type")
-        let report = operation.map {
-            api.validator.validate(SpeclyOpenAPI.ResponseSample(status: record.status, contentType: contentType, body: record.body), for: $0)
+        let trimmedCustomSchema = customSchema?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let usesCustomSchema = !(trimmedCustomSchema?.isEmpty ?? true)
+        let report: ValidationReport?
+        if let schemaText = trimmedCustomSchema, !schemaText.isEmpty {
+            report = StandaloneSchemaValidator.validate(body: record.body, againstSchemaText: schemaText)
+        } else {
+            report = operation.map {
+                api.validator.validate(SpeclyOpenAPI.ResponseSample(status: record.status, contentType: contentType, body: record.body), for: $0)
+            }
         }
         let findings = report?.findings ?? []
 
@@ -47,7 +59,9 @@ enum ExchangePresenter {
         let issues = findings.map(issue(for:))
         let method = operation.map { $0.method.rawValue.uppercased() } ?? record.sent.method
         let checkedAgainst: String
-        if let operation, let report {
+        if usesCustomSchema {
+            checkedAgainst = String(localized: "Custom JSON Schema")
+        } else if let operation, let report {
             let status = report.matchedStatus ?? "\(record.status)"
             let schema = report.schemaPointer.map { "→ " + api.schemaLabel($0) } ?? String(localized: "(no schema)")
             checkedAgainst = "\(method) \(operation.path) → \(status) \(schema)"
@@ -72,8 +86,8 @@ enum ExchangePresenter {
             requestHead: requestHead(record.sent),
             connection: connection(record),
             totalIssueCount: issues.count,
-            unchecked: report == nil || (report?.schemaPointer == nil && findings.isEmpty))
-        display.notInSpec = operation == nil || report == nil
+            unchecked: !usesCustomSchema && (report == nil || (report?.schemaPointer == nil && findings.isEmpty)))
+        display.notInSpec = !usesCustomSchema && (operation == nil || report == nil)
         display.rawData = record.body
         display.rawBody = record.body.isEmpty ? "" : String(data: record.body, encoding: .utf8)
             ?? String(localized: "<\(Int64(record.body.count).fileSizeText) of binary data>")
@@ -83,6 +97,74 @@ enum ExchangePresenter {
         }
         let document = JSONDocument(text: text, annotations: annotations, pointerLines: pointerLines)
         return (display, document)
+    }
+
+    /// Re-validates an already-loaded `ResponseDisplay` against a standalone JSON Schema string,
+    /// rebuilding inline annotations, ghost missing-field lines, and strip findings.
+    static func revalidate(display existing: ResponseDisplay, schemaText: String) -> (ResponseDisplay, JSONDocument) {
+        let bodyData: Data
+        if let rawData = existing.rawData {
+            bodyData = rawData
+        } else if let raw = existing.rawBody {
+            bodyData = Data(raw.utf8)
+        } else {
+            bodyData = Data(JSONDocument.strippingGhostLines(existing.body).utf8)
+        }
+        let report = StandaloneSchemaValidator.validate(body: bodyData, againstSchemaText: schemaText)
+        let findings = report.findings
+
+        var missing: [String: [String]] = [:]
+        for finding in findings where finding.rule == "required" {
+            guard let slash = finding.pointer.lastIndex(of: "/") else { continue }
+            let parent = String(finding.pointer[..<slash])
+            let key = String(finding.pointer[finding.pointer.index(after: slash)...])
+                .replacingOccurrences(of: "~1", with: "/").replacingOccurrences(of: "~0", with: "~")
+            missing[parent, default: []].append(key)
+        }
+
+        var text = JSONDocument.strippingGhostLines(existing.body)
+        var annotations: [LineAnnotation] = []
+        var pointerLines: [String: Int] = [:]
+        if !bodyData.isEmpty, let node = try? JSONNode.parseJSON(bodyData) {
+            let pretty = PrettyJSON(node, missing: missing)
+            text = pretty.text
+            pointerLines = pretty.lineOfPointer
+            annotations = lineAnnotations(findings, pretty: pretty)
+        }
+
+        let issues = findings.map(issue(for:))
+        var updated = ResponseDisplay(
+            statusCode: existing.statusCode,
+            statusText: existing.statusText,
+            durationMs: existing.durationMs,
+            sizeBytes: existing.sizeBytes,
+            httpVersion: existing.httpVersion,
+            body: text,
+            annotations: annotations,
+            issues: Array(issues.prefix(stripLimit)),
+            headers: existing.headers,
+            timeline: existing.timeline,
+            checkedAgainst: String(localized: "Custom JSON Schema"),
+            requestHead: existing.requestHead,
+            connection: existing.connection,
+            totalIssueCount: issues.count,
+            unchecked: false,
+            notInSpec: false,
+            rawBody: existing.rawBody,
+            rawData: existing.rawData,
+            pointerNotes: findings.filter { !$0.pointer.isEmpty }.map { finding in
+                let kind: LineAnnotation.Kind = finding.rule == "required" ? .missing : isWarning(finding.rule) ? .warning : .mismatch
+                return PointerNote(pointer: finding.pointer, kind: kind, note: shortNote(finding))
+            },
+            authSteps: existing.authSteps,
+            resent: existing.resent,
+            stillUnauthorized: existing.stillUnauthorized,
+            captures: existing.captures,
+            scriptSummary: existing.scriptSummary
+        )
+        updated.notInSpec = false
+        let document = JSONDocument(text: text, annotations: annotations, pointerLines: pointerLines)
+        return (updated, document)
     }
 
     // MARK: Findings

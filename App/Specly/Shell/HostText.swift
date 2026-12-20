@@ -15,16 +15,30 @@ struct HostText: View {
 
     var body: some View {
         let parts = Self.split(address)
-        HStack(spacing: 0) {
-            Text(verbatim: parts.host)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                Text(verbatim: parts.host)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(minWidth: Self.minHostWidth(parts.host, font: font), alignment: .leading)
+                Text(verbatim: parts.tail + suffix)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            HStack(spacing: 0) {
+                Text(verbatim: parts.host + parts.tail)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(verbatim: suffix)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            Text(verbatim: address + suffix)
                 .lineLimit(1)
-                .truncationMode(.head)
-                .frame(minWidth: Self.minHostWidth(parts.host, font: font), alignment: .leading)
-            Text(verbatim: parts.tail + suffix)
-                .lineLimit(1)
-                .fixedSize()
+                .truncationMode(.tail)
         }
         .font(Font(font))
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
     /// Width of the shortest host text allowed (`minimumShown`), rounded up so the truncated

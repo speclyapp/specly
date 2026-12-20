@@ -131,9 +131,28 @@ final class AppSettings {
         var seconds: Int? { rawValue == 0 ? nil : rawValue }
     }
 
+    /// Where the Response pane sits relative to the Request pane.
+    enum ResponseLayout: String, CaseIterable, Identifiable {
+        case right, bottom
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .right: String(localized: "Right")
+            case .bottom: String(localized: "Bottom")
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .right: "rectangle.split.2x1"
+            case .bottom: "rectangle.split.1x2"
+            }
+        }
+    }
+
     private enum Key {
         static let appearance = "settings.appearance"
         static let accent = "settings.accent"
+        static let responseLayout = "settings.responseLayout"
         static let timeout = "settings.requestTimeoutSeconds"
         static let followRedirects = "settings.followRedirects"
         static let maxRedirects = "settings.maxRedirects"
@@ -169,6 +188,13 @@ final class AppSettings {
 
     var appearance: Appearance { didSet { defaults.set(appearance.rawValue, forKey: Key.appearance); applyAppearance() } }
     var accent: AccentChoice { didSet { defaults.set(accent.rawValue, forKey: Key.accent); Theme.shared.accentChoice = accent } }
+    /// Preferred position of the Response pane (side-by-side on the right, or stacked below).
+    var responseLayout: ResponseLayout {
+        didSet {
+            defaults.set(responseLayout.rawValue, forKey: Key.responseLayout)
+            NotificationCenter.default.post(name: .speclyResponseLayoutChanged, object: nil)
+        }
+    }
     /// Seconds for the whole send; 0 waits forever.
     var requestTimeoutSeconds: Int { didSet { defaults.set(requestTimeoutSeconds, forKey: Key.timeout) } }
     /// Off by default, so the response shown is the one the server sent.
@@ -300,6 +326,7 @@ final class AppSettings {
         self.secrets = secrets
         appearance = defaults.string(forKey: Key.appearance).flatMap(Appearance.init(rawValue:)) ?? .system
         accent = defaults.string(forKey: Key.accent).flatMap(AccentChoice.init(rawValue:)) ?? .green
+        responseLayout = defaults.string(forKey: Key.responseLayout).flatMap(ResponseLayout.init(rawValue:)) ?? .right
         requestTimeoutSeconds = defaults.object(forKey: Key.timeout) as? Int ?? 30
         followRedirects = defaults.bool(forKey: Key.followRedirects)
         maxRedirects = defaults.object(forKey: Key.maxRedirects) as? Int ?? 10
@@ -411,4 +438,8 @@ final class AppSettings {
             clientCertificates: clientCertificates
         )
     }
+}
+
+extension Notification.Name {
+    static let speclyResponseLayoutChanged = Notification.Name("dev.specly.responseLayoutChanged")
 }
