@@ -45,7 +45,7 @@ struct WelcomeView: View {
                     Text("The API client that knows your spec")
                         .font(Typo.callout)
                         .foregroundStyle(Palette.muted.color)
-                    Text(verbatim: "Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.0")")
+                    Text(verbatim: "Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.1")")
                         .font(Typo.digits(11))
                         .foregroundStyle(Palette.faint.color)
                 }
