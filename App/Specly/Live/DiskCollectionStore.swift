@@ -233,8 +233,14 @@ final class DiskCollectionStore {
             method: cleanMethod.isEmpty ? "GET" : cleanMethod,
             url: cleanURL.isEmpty ? "{{baseUrl}}/" : cleanURL)
 
+        let previous = collection
         insertRequest(newRequest, into: safeSegments)
-        try persist()
+        do {
+            try persist()
+        } catch {
+            collection = previous
+            throw error
+        }
         return (safeSegments + [finalName]).joined(separator: "/")
     }
 
@@ -264,8 +270,14 @@ final class DiskCollectionStore {
         let cleanURL = saved.url.trimmingCharacters(in: .whitespacesAndNewlines)
         saved.url = cleanURL.isEmpty ? "{{baseUrl}}/" : cleanURL
 
+        let previous = collection
         insertRequest(saved, into: safeSegments)
-        try persist()
+        do {
+            try persist()
+        } catch {
+            collection = previous
+            throw error
+        }
         return (safeSegments + [finalName]).joined(separator: "/")
     }
 
@@ -285,8 +297,14 @@ final class DiskCollectionStore {
             }
             return segment
         }
+        let previous = collection
         ensureFolder(segments: safeSegments)
-        try persist()
+        do {
+            try persist()
+        } catch {
+            collection = previous
+            throw error
+        }
         return safeSegments.joined(separator: "/")
     }
 
@@ -470,11 +488,19 @@ final class DiskCollectionStore {
             }
             if let index = items.firstIndex(where: { if case let .folder(f) = $0 { f.name == head } else { false } }),
                case var .folder(folder) = items[index] {
-                insert(into: &folder.items, order: &folder.order, remaining: remaining.dropFirst())
+                var subItems = folder.items
+                var subOrder = folder.order
+                insert(into: &subItems, order: &subOrder, remaining: remaining.dropFirst())
+                folder.items = subItems
+                folder.order = subOrder
                 items[index] = .folder(folder)
             } else {
                 var folder = SpeclyCore.Folder(name: head)
-                insert(into: &folder.items, order: &folder.order, remaining: remaining.dropFirst())
+                var subItems = folder.items
+                var subOrder = folder.order
+                insert(into: &subItems, order: &subOrder, remaining: remaining.dropFirst())
+                folder.items = subItems
+                folder.order = subOrder
                 let folderItem = CollectionItem.folder(folder)
                 items.append(folderItem)
                 items.sort { $0.entryName < $1.entryName }
@@ -483,7 +509,11 @@ final class DiskCollectionStore {
                 }
             }
         }
-        insert(into: &collection.items, order: &collection.order, remaining: folderSegments[...])
+        var items = collection.items
+        var order = collection.order
+        insert(into: &items, order: &order, remaining: folderSegments[...])
+        collection.items = items
+        collection.order = order
     }
 
     private func ensureFolder(segments: [String]) {
@@ -491,11 +521,19 @@ final class DiskCollectionStore {
             guard let head = remaining.first else { return }
             if let index = items.firstIndex(where: { if case let .folder(f) = $0 { f.name == head } else { false } }),
                case var .folder(folder) = items[index] {
-                walk(into: &folder.items, order: &folder.order, remaining: remaining.dropFirst())
+                var subItems = folder.items
+                var subOrder = folder.order
+                walk(into: &subItems, order: &subOrder, remaining: remaining.dropFirst())
+                folder.items = subItems
+                folder.order = subOrder
                 items[index] = .folder(folder)
             } else {
                 var folder = SpeclyCore.Folder(name: head)
-                walk(into: &folder.items, order: &folder.order, remaining: remaining.dropFirst())
+                var subItems = folder.items
+                var subOrder = folder.order
+                walk(into: &subItems, order: &subOrder, remaining: remaining.dropFirst())
+                folder.items = subItems
+                folder.order = subOrder
                 let folderItem = CollectionItem.folder(folder)
                 items.append(folderItem)
                 items.sort { $0.entryName < $1.entryName }
@@ -504,7 +542,11 @@ final class DiskCollectionStore {
                 }
             }
         }
-        walk(into: &collection.items, order: &collection.order, remaining: segments[...])
+        var items = collection.items
+        var order = collection.order
+        walk(into: &items, order: &order, remaining: segments[...])
+        collection.items = items
+        collection.order = order
     }
 
     @discardableResult
@@ -522,11 +564,22 @@ final class DiskCollectionStore {
                   case var .folder(folder) = items[index] else {
                 return false
             }
-            let removed = walk(&folder.items, order: &folder.order, remaining: remaining.dropFirst())
+            var subItems = folder.items
+            var subOrder = folder.order
+            let removed = walk(&subItems, order: &subOrder, remaining: remaining.dropFirst())
+            folder.items = subItems
+            folder.order = subOrder
             items[index] = .folder(folder)
             return removed
         }
-        return walk(&collection.items, order: &collection.order, remaining: folderSegments[...])
+        var items = collection.items
+        var order = collection.order
+        let removed = walk(&items, order: &order, remaining: folderSegments[...])
+        if removed {
+            collection.items = items
+            collection.order = order
+        }
+        return removed
     }
 
     @discardableResult

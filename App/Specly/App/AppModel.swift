@@ -631,6 +631,31 @@ final class AppModel {
         let copyID = try performDiskSelfWrite {
             try diskStore.duplicateRequest(id: id)
         }
+        if let authStore {
+            if let auth = authStore.settings.operations[id] {
+                authStore.settings.operations[copyID] = auth
+            }
+            if let vars = authStore.settings.operationVariables?[id] {
+                var all = authStore.settings.operationVariables ?? [:]
+                all[copyID] = vars
+                authStore.settings.operationVariables = all
+            }
+            if let caps = authStore.settings.captures?[id] {
+                var all = authStore.settings.captures ?? [:]
+                all[copyID] = caps
+                authStore.settings.captures = all
+            }
+            if let scripts = authStore.settings.operationScripts?[id] {
+                var all = authStore.settings.operationScripts ?? [:]
+                all[copyID] = scripts
+                authStore.settings.operationScripts = all
+            }
+            if let schema = authStore.settings.operationSchemas?[id] {
+                var all = authStore.settings.operationSchemas ?? [:]
+                all[copyID] = schema
+                authStore.settings.operationSchemas = all
+            }
+        }
         refreshDiskLiveAPI()
         selectedRequestID = copyID
         ensureDraft()
