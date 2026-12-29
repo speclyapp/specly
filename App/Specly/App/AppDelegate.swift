@@ -196,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 2. Paw / RapidAPI document -> Import sheet (auto-detects .paw)
         if ext == "paw" {
             ImportSheet.launchFile = url
-            mainWindow?.showImport(kind: .postman)
+            mainWindow?.showImport(kind: .paw)
             return
         }
 

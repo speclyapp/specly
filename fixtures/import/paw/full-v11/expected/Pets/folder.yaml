@@ -1,6 +1,6 @@
 description: Pet endpoints
 variables:
-  - name: baseUrl
+  - name: groupBaseUrl
     value: "{{baseUrl}}/v1"
 order:
   - Get pet.yaml

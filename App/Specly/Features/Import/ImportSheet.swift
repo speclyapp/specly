@@ -5,7 +5,7 @@ import SpeclyOpenAPI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// File > Import (⇧⌘I): a Postman collection or a cURL command. The import report (what maps, what changes, what
+/// File > Import (⇧⌘I): a Postman collection, a Paw document, an OpenAPI file or a cURL command. The import report (what maps, what changes, what
 /// is dropped, which values look like secrets) is shown before anything is written.
 struct ImportSheet: View {
     @Bindable var model: AppModel
@@ -13,7 +13,7 @@ struct ImportSheet: View {
     var onOpenCollection: (URL) throws -> Void = { _ in }
     var onClose: () -> Void = {}
 
-    enum Kind: Hashable { case postman, openAPI, curl, postmanGuide }
+    enum Kind: Hashable { case postman, paw, openAPI, curl, postmanGuide }
 
     @State private var kind: Kind = .postman
     @State private var curlText = ""
@@ -22,6 +22,9 @@ struct ImportSheet: View {
     @State private var postmanEnvironmentURLs: [URL] = []
     @State private var postmanName = ""
     @State private var extractBaseURL = true
+    @State private var paw: ImportResult?
+    @State private var pawName = ""
+    @State private var dropTargeted = false
     @State private var openAPIBuild: OpenAPICollectionBuilder.BuildResult?
     @State private var openAPISourceURL: URL?
     @State private var openAPISourceData: Data?
@@ -33,7 +36,7 @@ struct ImportSheet: View {
     @State private var guide = false
     @State private var writtenFolder = ""
 
-    /// `--postman-file <path>`: read this file instead of asking (checks and screenshots).
+    /// Read once when the sheet appears, instead of asking: a file opened from Finder, or `--postman-file <path>`.
     nonisolated(unsafe) static var launchFile: URL?
 
     var body: some View {
@@ -54,9 +57,25 @@ struct ImportSheet: View {
         .padding(Space.xl)
         .frame(width: 600)
         .sheetBackground()
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
+                    .strokeBorder(Theme.shared.accent.base.color, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .padding(Space.s)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !guide, let file = urls.first(where: \.isFileURL) else { return false }
+            read(file)
+            return true
+        } isTargeted: { dropTargeted = $0 && !guide }
         .onAppear {
             kind = initialKind == .postmanGuide ? .postman : initialKind
-            if let file = Self.launchFile { readPostman(file) }
+            if let file = Self.launchFile {
+                Self.launchFile = nil
+                read(file)
+            }
             if initialKind == .postmanGuide, postman != nil { writtenFolder = String(localized: "Postman import"); guide = true }
         }
     }
@@ -66,14 +85,16 @@ struct ImportSheet: View {
             HStack {
                 Text("Import").font(Typo.title)
                 Spacer()
-                SpeclySegmented(selection: $kind, items: [
+                SpeclySegmented(selection: Binding(get: { kind }, set: { kind = $0; error = nil; done = nil }), items: [
                     .init(value: .postman, title: String(localized: "Postman")),
+                    .init(value: .paw, title: String(localized: "Paw")),
                     .init(value: .openAPI, title: String(localized: "OpenAPI")),
                     .init(value: .curl, title: String(localized: "cURL")),
                 ])
             }
             switch kind {
             case .postman, .postmanGuide: postmanPane
+            case .paw: pawPane
             case .openAPI: openAPIPane
             case .curl: curlPane
             }
@@ -90,7 +111,52 @@ struct ImportSheet: View {
                 primaryButton
             }
         }
-        .onChange(of: kind) { _, _ in error = nil; done = nil }
+    }
+
+    /// A dropped or opened file: shows the tab that reads its format.
+    private func read(_ url: URL) {
+        let data = (try? Data(contentsOf: url, options: .mappedIfSafe)) ?? Data()
+        switch ImportFile.format(of: data, fileName: url.lastPathComponent) {
+        case .postman: kind = .postman; readPostman(url)
+        case .paw: kind = .paw; readPaw(url)
+        case .openAPI: kind = .openAPI; readOpenAPI(url)
+        }
+    }
+
+    // MARK: Paw
+
+    private var pawPane: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            HStack(spacing: Space.s) {
+                Button("Choose Paw File…", action: choosePawFile).buttonStyle(.speclySecondary)
+                if !pawName.isEmpty { Text(verbatim: pawName).font(Typo.callout).foregroundStyle(Palette.muted.color).lineLimit(1) }
+            }
+            if let paw { ReportView(report: paw.report) }
+            else if error == nil {
+                Text("A Paw or RapidAPI for Mac document (.paw). Its groups become folders and its environments are kept.")
+                    .font(Typo.callout).foregroundStyle(Palette.muted.color)
+            }
+        }
+    }
+
+    private func choosePawFile() {
+        let panel = NSOpenPanel()
+        if let type = UTType(filenameExtension: "paw") { panel.allowedContentTypes = [type] }
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        readPaw(url)
+    }
+
+    private func readPaw(_ url: URL) {
+        error = nil; done = nil; paw = nil
+        pawName = url.lastPathComponent
+        do {
+            paw = try ImportFile.paw(contentsOf: url)
+        } catch let failure as ImportError {
+            error = failure.message
+        } catch {
+            self.error = String(localized: "Could not read \(url.lastPathComponent).")
+        }
     }
 
     // MARK: Postman
@@ -314,8 +380,9 @@ struct ImportSheet: View {
         }
     }
 
-    private func writePostman() {
-        guard let postman else { return }
+    /// Writes a Postman or Paw import to a folder the user picks and opens it.
+    private func write(_ result: ImportResult?, showsPostmanGuide: Bool = false) {
+        guard let result else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -324,14 +391,14 @@ struct ImportSheet: View {
         panel.message = String(localized: "Choose a destination folder (a new subfolder is created automatically if the folder is not empty).")
         guard panel.runModal() == .OK, let selected = panel.url else { return }
         do {
-            let root = try resolveImportDestination(selected: selected, collectionName: postman.collection.name)
-            let written = try postman.write(to: root, secretStore: SecretStoreChoice.shared)
+            let root = try resolveImportDestination(selected: selected, collectionName: result.collection.name)
+            let written = try result.write(to: root, secretStore: SecretStoreChoice.shared)
             _ = written
             try onOpenCollection(root)
-            done = String(localized: "Imported \(postman.report.counts.requests) requests to \(root.lastPathComponent).")
+            done = String(localized: "Imported \(result.report.counts.requests) requests to \(root.lastPathComponent).")
             error = nil
             // The first Postman import explains where things went; the collection is already open behind it.
-            if !AppSettings.shared.postmanGuideShown {
+            if showsPostmanGuide, !AppSettings.shared.postmanGuideShown {
                 AppSettings.shared.postmanGuideShown = true
                 writtenFolder = root.lastPathComponent
                 guide = true
@@ -468,8 +535,11 @@ struct ImportSheet: View {
     private var primaryButton: some View {
         switch kind {
         case .postman, .postmanGuide:
-            Button("Choose Folder and Import…", action: writePostman)
+            Button("Choose Folder and Import…", action: { write(postman, showsPostmanGuide: true) })
                 .buttonStyle(.speclyPrimary).disabled(postman == nil)
+        case .paw:
+            Button("Choose Folder and Import…", action: { write(paw) })
+                .buttonStyle(.speclyPrimary).disabled(paw == nil)
         case .openAPI:
             Button("Choose Folder and Import…", action: writeOpenAPI)
                 .buttonStyle(.speclyPrimary).disabled(openAPIBuild == nil)

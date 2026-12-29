@@ -20,8 +20,8 @@ items:
 - outcome: changed
   path: Pets
   location: /items/0/baseUrl
-  what: variable baseUrl
-  why: Paw group baseUrl was imported as folder variable 'baseUrl'
+  what: variable groupBaseUrl
+  why: Paw group baseUrl was imported as folder variable 'groupBaseUrl'
 - outcome: mapped
   path: Pets/Get pet
   location: /items/0/children/0

@@ -43,10 +43,10 @@ struct PawWalker {
     mutating func build(options: PawImport.Options) -> ImportResult {
         let givenName = options.collectionName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let name: String
-        if let givenName, !givenName.isEmpty {
-            name = givenName
-        } else if let docName = document.documentName, !docName.isEmpty {
+        if let docName = document.documentName, !docName.isEmpty {
             name = docName
+        } else if let givenName, !givenName.isEmpty {
+            name = givenName
         } else {
             name = "Imported Paw document"
         }
@@ -132,10 +132,13 @@ struct PawWalker {
 
         let baseURL = render(node.attrs["baseUrl"], path: path, location: loc + "/baseUrl", what: "baseUrl")
         if !baseURL.isEmpty {
-            folder.variables.append(Variable(name: "baseUrl", value: baseURL))
+            // The group's URL can build on the environment variable `baseUrl`, which the requests use too: a folder
+            // variable with that name would hide it and refer to itself.
+            let name = baseURL.contains("{{baseUrl}}") ? "groupBaseUrl" : "baseUrl"
+            folder.variables.append(Variable(name: name, value: baseURL))
             report.counts.variables += 1
-            note(.changed, path, loc + "/baseUrl", "variable baseUrl",
-                 "Paw group baseUrl was imported as folder variable 'baseUrl'")
+            note(.changed, path, loc + "/baseUrl", "variable \(name)",
+                 "Paw group baseUrl was imported as folder variable '\(name)'")
         }
 
         let children = orderedNodes(node.rels["children"]).filter {
