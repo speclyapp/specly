@@ -30,7 +30,8 @@ description: Core product endpoints
 openapi:
   source: http://localhost:3000/openapi.json
 variables:
-  apiVersion: v1
+  - name: apiVersion
+    value: v1
 ```
 
 ### Example Request (`users/get-user.yaml`)
@@ -53,8 +54,10 @@ auth:
 
 ```yaml
 variables:
-  baseUrl: http://localhost:3000
-  userId: "42"
+  - name: baseUrl
+    value: http://localhost:3000
+  - name: userId
+    value: "42"
 ```
 
 ---

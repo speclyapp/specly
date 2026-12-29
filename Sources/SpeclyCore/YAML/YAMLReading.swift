@@ -34,6 +34,11 @@ public struct CollectionError: Error, Equatable, Sendable, CustomStringConvertib
     }
 }
 
+/// So an alert names the file and the reason, not "CollectionError error 1".
+extension CollectionError: LocalizedError {
+    public var errorDescription: String? { description }
+}
+
 /// Reads a mapping node with good error messages and unknown-key detection.
 struct MappingReader {
     let file: String
