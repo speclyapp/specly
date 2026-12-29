@@ -1,5 +1,6 @@
 import Foundation
 import SpeclyCore
+import SpeclyHTTP
 import SpeclyOpenAPI
 
 /// A newer copy of the spec that differs in operations: kept until the user reviews it in the
@@ -21,9 +22,9 @@ extension AppModel {
     /// Starts checking the open spec: once now, then every ``AppSettings/specRefetch`` interval.
     func startSpecChecks() {
         specCheckTask?.cancel()
-        guard isLive, let live else { return }
-        guard live.hasSpec else {
-            specSync = .notChecked(reason: String(localized: "No OpenAPI spec linked to this collection"))
+        guard isLive, live != nil else { return }
+        guard specSource != nil else {
+            specSync = .notLinked
             return
         }
         specSync = .checking
@@ -50,14 +51,33 @@ extension AppModel {
         specCheckTask = nil
     }
 
+    /// Where the open spec is read from: the link in `collection.yaml`, else where the API was opened from.
+    private var specSource: SpecSource? {
+        if let diskStore { return diskStore.linkedSpecSource }
+        return live.map { $0.specURL.isFileURL ? .file($0.specURL) : .url($0.specURL) }
+    }
+
     /// One check against the spec's source. Only GET requests are made.
     func checkSpecNow() async {
-        guard let live else { return }
-        let source: SpecSource = live.specURL.isFileURL ? .file(live.specURL) : .url(live.specURL)
+        guard let live, let source = specSource else { return }
         let refetcher = SpecRefetcher(fetcher: NIOSpecFetcher())
+        guard live.hasSpec else {
+            // The collection links a spec that has not been read yet: there is no copy to compare with.
+            let result = await refetcher.firstCopy(of: source, headers: specHeaders)
+            guard !Task.isCancelled, specSource == source else { return }
+            switch result {
+            case let .success(copy):
+                specValidators = copy.validators
+                adoptLinkedSpec(copy.parsed)
+                specSync = .checked(at: copy.checkedAt)
+            case let .failure(failure):
+                if failure.kind != .cancelled { specSync = .notChecked(failure) }
+            }
+            return
+        }
         let result = await refetcher.refetch(source, previous: live.parsed, validators: specValidators, headers: specHeaders)
         // The API may have been closed or replaced while the check ran.
-        guard self.live?.specURL == live.specURL else { return }
+        guard !Task.isCancelled, self.live?.specURL == live.specURL else { return }
         apply(result)
     }
 
@@ -81,22 +101,35 @@ extension AppModel {
             if failure.kind == .cancelled { return }
             // A change already found stays up for review; the failed check only replaces "In sync".
             if pendingSpecChange != nil { return }
-            specSync = .notChecked(reason: failure.reason)
+            specSync = .notChecked(failure)
         }
     }
 
     /// The spec text changed but no operation did: swap the copy, keep drafts, responses and the selection.
     private func replaceSpecQuietly(with parsed: ParsedSpec) {
         guard let live else { return }
+        if isDiskCollection { return adoptLinkedSpec(parsed) }
         var updated = LiveAPI(parsed: parsed, specURL: live.specURL)
         updated.pageURL = live.pageURL
         self.live = updated
     }
 
-    /// A send could not reach the server: the spec cannot have been checked against it either.
-    func noteSendCouldNotConnect(_ code: String) {
-        guard isLive, live != nil, ["connect", "dns", "timeout", "tls", "tlsCertificate"].contains(code) else { return }
+    /// Uses a new copy of the spec a disk collection links. The requests stay the collection's own.
+    func adoptLinkedSpec(_ parsed: ParsedSpec) {
+        guard let diskStore, let source = diskStore.linkedSpecSource else { return }
+        linkedSpec = (source.location, parsed)
+        live = diskLiveAPI(for: diskStore, groups: diskStore.flattened().groups)
+    }
+
+    /// A send could not reach the server the spec comes from: the spec cannot be checked there either.
+    /// A send to another server, or a spec in a file, says nothing about the spec.
+    func noteSendCouldNotConnect(_ error: TransportError, url: String) {
+        guard isLive, [.connect, .dns, .timeout, .tls, .tlsCertificate].contains(error.code),
+              case let .url(specURL)? = specSource, let sent = URL(string: url),
+              SpecRefetcher.origin(of: sent) == SpecRefetcher.origin(of: specURL) else { return }
         if case .changed = specSync { return }
-        specSync = .notChecked(reason: String(localized: "The server did not answer the last send"))
+        specSync = .notChecked(SpecRefetchFailure(
+            kind: .network, reason: String(localized: "The server did not answer the last send"),
+            checkedAt: Date(), url: specURL, detail: error.description))
     }
 }

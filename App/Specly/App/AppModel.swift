@@ -110,8 +110,10 @@ final class AppModel {
         case checked(at: Date)
         /// The spec has changed operations waiting for review.
         case changed(count: Int)
-        /// Live: the last check, or a send, could not reach the server. The reason is short and showable.
-        case notChecked(reason: String)
+        /// Live: the last check, or a send, could not reach the server or read the spec.
+        case notChecked(SpecRefetchFailure)
+        /// Live: the open collection links no spec, so there is nothing to check.
+        case notLinked
     }
 
     let mode: Mode
@@ -174,6 +176,8 @@ final class AppModel {
     var specCheckTask: Task<Void, Never>?
     var specValidators: SpecValidators?
     var specHeaders: [HTTPHeader] = []
+    /// The spec fetched from the URL an open disk collection links, kept while the collection is edited or reloaded.
+    var linkedSpec: (url: URL, parsed: ParsedSpec)?
     var pendingSpecChange: PendingSpecChange?
     /// The authorize URL of a browser sign-in in progress (OAuth 2 authorization code), for "Open again" and Cancel.
     var awaitingBrowser: URL?
@@ -350,6 +354,7 @@ final class AppModel {
         sendTask?.cancel()
         stopWatchingDiskCollection()
         diskStore = nil
+        linkedSpec = nil
         live = api
         self.specHeaders = specHeaders
         specValidators = nil
@@ -398,6 +403,7 @@ final class AppModel {
         BuiltInSampleServer.shared.stop()
         isSampleServerRunning = false
         diskStore = nil
+        linkedSpec = nil
         live = nil
         specHeaders = []
         specValidators = nil
@@ -512,10 +518,9 @@ final class AppModel {
         sendTask?.cancel()
         stopSpecChecks()
         let flat = store.flattened()
-        let linked = store.loadLinkedLocalSpec()
         diskStore = store
-        live = LiveAPI(collection: store.collection, rootURL: store.rootURL, groups: flat.groups,
-                       parsedSpec: linked?.parsed, specURL: linked?.url)
+        linkedSpec = nil
+        live = diskLiveAPI(for: store, groups: flat.groups)
         specHeaders = []
         specValidators = nil
         pendingSpecChange = nil
@@ -572,10 +577,19 @@ final class AppModel {
 
     private func refreshDiskLiveAPI() {
         guard let diskStore else { return }
-        let flat = diskStore.flattened()
-        let linked = diskStore.loadLinkedLocalSpec()
-        live = LiveAPI(collection: diskStore.collection, rootURL: diskStore.rootURL, groups: flat.groups,
-                       parsedSpec: linked?.parsed, specURL: linked?.url)
+        live = diskLiveAPI(for: diskStore, groups: diskStore.flattened().groups)
+    }
+
+    /// A disk collection as the panes see it: its own requests, plus the linked spec once that has been read.
+    func diskLiveAPI(for store: DiskCollectionStore, groups: [RequestGroup]) -> LiveAPI {
+        let source = store.linkedSpecSource
+        let parsed: ParsedSpec? = switch source {
+        case .file?: store.loadLinkedLocalSpec()?.parsed
+        case let .url(url)?: linkedSpec?.url == url ? linkedSpec?.parsed : nil
+        case nil: nil
+        }
+        return LiveAPI(collection: store.collection, rootURL: store.rootURL, groups: groups,
+                       parsedSpec: parsed, specURL: source?.location)
     }
 
     /// Adds a new request to the open disk collection, saves its YAML file, and selects it.
@@ -1356,7 +1370,7 @@ final class AppModel {
                     )
                 }
                 self?.setResponse(.failed(code: error.code.rawValue, message: message, url: activeRequest.url), for: id)
-                self?.noteSendCouldNotConnect(error.code.rawValue)
+                self?.noteSendCouldNotConnect(error, url: activeRequest.url)
             } catch let error as AuthError {
                 self?.pendingPostSendAction = .none
                 self?.setResponse(.failed(code: "auth." + error.code.rawValue, message: error.message, url: error.response?.sent.url ?? activeRequest.url), for: id)

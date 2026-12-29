@@ -1,6 +1,7 @@
 import Foundation
 import SpeclyCore
 import SpeclyOpenAPI
+import SpeclyRunner
 
 /// Turns a real exchange into what the response pane shows: pretty body with findings mapped
 /// to lines, strip issues, timeline phases, the request head as sent.
@@ -16,7 +17,13 @@ enum ExchangePresenter {
         api: LiveAPI,
         customSchema: String? = nil
     ) -> (ResponseDisplay, JSONDocument) {
+        // A disk collection's requests carry no operation id: match what was sent, as the Collection Runner does.
         let operation = operationID.flatMap { api.operations[$0] }
+            ?? (api.hasSpec && api.operations.isEmpty
+                ? OpenAPIOperationMatcher.match(
+                    method: record.sent.method, urlOrPath: record.sent.url, in: api.spec,
+                    baseURLs: OpenAPIOperationMatcher.deriveBaseURLs(servers: api.spec.servers, specURL: api.specURL))
+                : nil)
         let contentType = record.headers.first(named: "content-type")
         let trimmedCustomSchema = customSchema?.trimmingCharacters(in: .whitespacesAndNewlines)
         let usesCustomSchema = !(trimmedCustomSchema?.isEmpty ?? true)

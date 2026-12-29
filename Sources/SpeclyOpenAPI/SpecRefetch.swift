@@ -10,6 +10,38 @@ public enum SpecSource: Sendable, Codable, Equatable {
     case url(URL)
     /// A local file.
     case file(URL)
+
+    /// What a collection's `openapi.source` points at: an HTTP(S) URL, or a file that is absolute, under `~`, a
+    /// `file://` URL or relative to the collection's folder. Nil when it is blank or has another scheme.
+    public init?(linked raw: String, relativeTo root: URL) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if text.contains("://") {
+            guard let url = URL(string: text), let scheme = url.scheme?.lowercased() else { return nil }
+            switch scheme {
+            case "http", "https": self = .url(url)
+            case "file": self = .file(url)
+            default: return nil
+            }
+            return
+        }
+        let path = (text as NSString).expandingTildeInPath
+        self = .file((path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)).standardizedFileURL)
+    }
+
+    /// The URL or file it is read from.
+    public var location: URL {
+        switch self {
+        case .url(let url), .file(let url): url
+        }
+    }
+}
+
+/// A spec as just read from its source.
+public struct SpecCopy: Sendable {
+    public let parsed: ParsedSpec
+    public let validators: SpecValidators
+    public let checkedAt: Date
 }
 
 /// What is remembered about the last copy of a spec, to ask the source whether it changed.
@@ -75,11 +107,20 @@ public struct SpecRefetchFailure: Error, Sendable, Equatable {
     /// One short sentence, for example `Server answered 503` or `Not a spec: The document is not an object`.
     public var reason: String
     public var checkedAt: Date
+    /// What was read: the URL that answered (after redirects) or the file.
+    public var url: URL?
+    /// The HTTP status, when the server answered.
+    public var status: Int?
+    /// The underlying error as text, when there is one (`connect: Connection refused`).
+    public var detail: String?
 
-    public init(kind: Kind, reason: String, checkedAt: Date) {
+    public init(kind: Kind, reason: String, checkedAt: Date, url: URL? = nil, status: Int? = nil, detail: String? = nil) {
         self.kind = kind
         self.reason = reason
         self.checkedAt = checkedAt
+        self.url = url
+        self.status = status
+        self.detail = detail
     }
 }
 
@@ -96,6 +137,21 @@ public struct SpecRefetcher: Sendable {
     public init(fetcher: SpecFetcher, now: @escaping @Sendable () -> Date = { Date() }) {
         self.fetcher = fetcher
         self.now = now
+    }
+
+    /// Reads a spec there is no earlier copy of (a collection was just opened).
+    public func firstCopy(of source: SpecSource, headers: [HTTPHeader] = []) async -> Result<SpecCopy, SpecRefetchFailure> {
+        let nothing = ParsedSpec(
+            spec: APISpec(format: .openapi31, declaredVersion: "3.1.0", title: "", version: ""),
+            document: SpecDocument(format: .openapi31, root: .object(JSONObject())))
+        switch await refetch(source, previous: nothing, validators: nil, headers: headers) {
+        case let .changed(parsed, _, checkedAt, validators):
+            return .success(SpecCopy(parsed: parsed, validators: validators, checkedAt: checkedAt))
+        case let .unchanged(checkedAt, validators):
+            return .success(SpecCopy(parsed: nothing, validators: validators, checkedAt: checkedAt))
+        case let .failed(failure):
+            return .failure(failure)
+        }
     }
 
     /// Checks `source` for a newer copy of `previous`.
@@ -115,9 +171,9 @@ public struct SpecRefetcher: Sendable {
             do {
                 data = try Data(contentsOf: url)
             } catch {
-                return .failed(failure(.fileUnreadable, "Could not read \(url.lastPathComponent)"))
+                return .failed(failure(.fileUnreadable, "Could not read \(url.lastPathComponent)", url: url, detail: error.localizedDescription))
             }
-            return compare(data, headers: [], previous: previous, validators: validators)
+            return compare(data, headers: [], previous: previous, validators: validators, url: url)
         case .url(let url):
             return await fetch(url, previous: previous, validators: validators, headers: headers)
         }
@@ -145,14 +201,14 @@ public struct SpecRefetcher: Sendable {
             } catch is CancellationError {
                 return .failed(failure(.cancelled, "Cancelled"))
             } catch {
-                return .failed(failure(.network, "Could not reach \(url.host ?? url.absoluteString)"))
+                return .failed(failure(.network, "Could not reach \(url.host ?? url.absoluteString)", url: url, detail: String(describing: error)))
             }
             switch response.status {
             case 200:
-                return compare(response.body, headers: response.headers, previous: previous, validators: validators)
+                return compare(response.body, headers: response.headers, previous: previous, validators: validators, url: url, status: 200)
             case 304:
                 guard conditional, var kept = validators else {
-                    return .failed(failure(.notModifiedWithoutCopy, "Server answered 304 to a plain request"))
+                    return .failed(failure(.notModifiedWithoutCopy, "Server answered 304 to a plain request", url: url, status: 304))
                 }
                 // A 304 may carry a newer ETag (RFC 9110, 15.4.5).
                 if let etag = response.header("ETag")?.nilIfBlank { kept.etag = etag }
@@ -160,27 +216,28 @@ public struct SpecRefetcher: Sendable {
                 return .unchanged(checkedAt: now(), validators: kept)
             case 301, 302, 303, 307, 308:
                 guard let location = response.header("Location"), let next = URL(string: location, relativeTo: url)?.absoluteURL else {
-                    return .failed(failure(.httpStatus, "Server answered \(response.status) without a Location"))
+                    return .failed(failure(.httpStatus, "Server answered \(response.status) without a Location", url: url, status: response.status))
                 }
                 if url.scheme?.lowercased() == "https" && next.scheme?.lowercased() != "https" {
-                    return .failed(failure(.insecureRedirect, "Refused a redirect from https to \(next.scheme ?? "another scheme")"))
+                    return .failed(failure(.insecureRedirect, "Refused a redirect from https to \(next.scheme ?? "another scheme")", url: url, status: response.status))
                 }
                 url = next
             default:
-                return .failed(failure(.httpStatus, "Server answered \(response.status)"))
+                return .failed(failure(.httpStatus, "Server answered \(response.status)", url: url, status: response.status))
             }
         }
-        return .failed(failure(.httpStatus, "Too many redirects"))
+        return .failed(failure(.httpStatus, "Too many redirects", url: url))
     }
 
     /// Scheme, lower-cased host and port (default ports filled in).
-    static func origin(of url: URL) -> String {
+    public static func origin(of url: URL) -> String {
         let scheme = url.scheme?.lowercased() ?? ""
         let port = url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : -1)
         return "\(scheme)://\(url.host?.lowercased() ?? ""):\(port)"
     }
 
-    private func compare(_ data: Data, headers: [HTTPHeader], previous: ParsedSpec, validators: SpecValidators?) -> SpecRefetchResult {
+    private func compare(_ data: Data, headers: [HTTPHeader], previous: ParsedSpec, validators: SpecValidators?,
+                         url: URL, status: Int? = nil) -> SpecRefetchResult {
         let fresh = SpecValidators.from(headers: headers, body: data)
         if let validators, validators.contentHash == fresh.contentHash {
             var kept = validators
@@ -192,15 +249,16 @@ public struct SpecRefetcher: Sendable {
         do {
             parsed = try SpecParser.parse(data)
         } catch {
-            return .failed(failure(.parse, "Not a spec: \(error.message)"))
+            return .failed(failure(.parse, "Not a spec: \(error.message)", url: url, status: status))
         }
         // Without a stored hash, the same document (as read) is unchanged too.
         if validators == nil, parsed == previous { return .unchanged(checkedAt: now(), validators: fresh) }
         return .changed(parsed, SpecDiffer.diff(from: previous, to: parsed), checkedAt: now(), validators: fresh)
     }
 
-    private func failure(_ kind: SpecRefetchFailure.Kind, _ reason: String) -> SpecRefetchFailure {
-        SpecRefetchFailure(kind: kind, reason: reason, checkedAt: now())
+    private func failure(_ kind: SpecRefetchFailure.Kind, _ reason: String, url: URL? = nil, status: Int? = nil,
+                         detail: String? = nil) -> SpecRefetchFailure {
+        SpecRefetchFailure(kind: kind, reason: reason, checkedAt: now(), url: url, status: status, detail: detail)
     }
 }
 

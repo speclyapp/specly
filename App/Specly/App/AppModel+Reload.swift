@@ -133,14 +133,15 @@ extension AppModel {
         forceRefreshItems: Set<ReloadItem>
     ) {
         let flat = store.flattened()
-        let linked = store.loadLinkedLocalSpec()
-        live = LiveAPI(
-            collection: store.collection,
-            rootURL: store.rootURL,
-            groups: flat.groups,
-            parsedSpec: linked?.parsed,
-            specURL: linked?.url
-        )
+        let previousSpec = (url: live?.specURL, loaded: live?.hasSpec)
+        let reloaded = diskLiveAPI(for: store, groups: flat.groups)
+        live = reloaded
+        // `openapi.source` was edited, or its file appeared or went away: check the new state from the start.
+        if previousSpec.url != reloaded.specURL || previousSpec.loaded != reloaded.hasSpec {
+            specValidators = nil
+            pendingSpecChange = nil
+            startSpecChecks()
+        }
 
         baseURL = store.activeEnvironmentName ?? ""
         rebuildAuthStoreForDisk(store, requests: flat.requests, folders: flat.folders)

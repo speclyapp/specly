@@ -47,6 +47,14 @@ extension AppModel {
     /// in the per-spec settings (``AuthSettingsStore/keepRemoved(_:)``), so a relaunch keeps them.
     func applyPendingSpec(useSpec: Set<String> = []) {
         guard let live, let pending = pendingSpecChange else { return }
+        if isDiskCollection {
+            // The requests are the collection's files, not generated from the spec: only the spec copy changes.
+            adoptLinkedSpec(pending.parsed)
+            specValidators = pending.validators
+            pendingSpecChange = nil
+            specSync = .checked(at: pending.checkedAt)
+            return
+        }
         let previews = rebasePreview()
         var updated = LiveAPI(parsed: pending.parsed, specURL: live.specURL)
         updated.pageURL = live.pageURL

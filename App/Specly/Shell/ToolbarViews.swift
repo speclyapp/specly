@@ -1,3 +1,4 @@
+import SpeclyOpenAPI
 import SwiftUI
 
 /// Morphing toolbar status pill: displays Sample/Mock Server live status or OpenAPI spec sync state
@@ -15,6 +16,9 @@ struct SpecSyncPill: View {
             } else if model.isSampleServerRunning {
                 SpeclyHaptics.alignment()
                 NSApp.sendAction(#selector(AppDelegate.toggleSampleServer(_:)), to: nil, from: nil)
+            } else if case .notChecked = model.specSync {
+                SpeclyHaptics.alignment()
+                model.startSpecChecks()
             }
         } label: {
             if model.isSampleServerRunning {
@@ -55,11 +59,17 @@ struct SpecSyncPill: View {
                             : String(localized: "Spec changed · \(count) changes"),
                         symbol: "arrow.triangle.2.circlepath"
                     )
-                case .notChecked:
+                case let .notChecked(failure):
                     MorphingStatusPill(
                         kind: .offline,
-                        text: String(localized: "Spec offline"),
+                        text: Self.title(failure),
                         symbol: "exclamationmark.circle"
+                    )
+                case .notLinked:
+                    MorphingStatusPill(
+                        kind: .offline,
+                        text: String(localized: "No spec linked"),
+                        symbol: "doc"
                     )
                 }
             }
@@ -82,10 +92,26 @@ struct SpecSyncPill: View {
         return formatter.localizedString(for: date, relativeTo: now)
     }
 
+    /// "Spec offline" only when the source did not serve it; a copy that arrived but is no spec is "unreadable".
+    private static func title(_ failure: SpecRefetchFailure) -> String {
+        switch failure.kind {
+        case .parse, .fileUnreadable: String(localized: "Spec unreadable")
+        default: failure.status.map { String(localized: "Spec offline · HTTP \(String($0))") } ?? String(localized: "Spec offline")
+        }
+    }
+
     /// Where the spec comes from (the docs page when one led to it) and what the pill means.
     private var syncHelp: String {
-        if case let .notChecked(reason) = model.specSync {
-            return String(localized: "Could not check the spec: \(reason)") + "\n" + String(localized: "Specly tries again on the interval set in Settings.")
+        if case let .notChecked(failure) = model.specSync {
+            var lines = [String(localized: "Could not check the spec: \(failure.reason)")]
+            if let url = failure.url { lines.append(url.isFileURL ? url.path : url.absoluteString) }
+            if let status = failure.status { lines.append(String(localized: "Status: \(String(status))")) }
+            if let detail = failure.detail { lines.append(String(localized: "Error: \(detail)")) }
+            lines.append(String(localized: "Click to check again. Specly also tries on the interval set in Settings."))
+            return lines.joined(separator: "\n")
+        }
+        if case .notLinked = model.specSync {
+            return String(localized: "This collection links no OpenAPI spec. Add openapi: source: to collection.yaml to check responses against one.")
         }
         let meaning = String(localized: "Whether this collection matches the latest spec; click to review changes")
         guard let live = model.live else { return meaning }

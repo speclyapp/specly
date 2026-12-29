@@ -149,22 +149,15 @@ final class DiskCollectionStore {
         collection.request(at: id)
     }
 
-    /// Loads the local OpenAPI spec referenced by `collection.yaml` (`openapi.source`), if it points to a local file.
+    /// The OpenAPI spec `collection.yaml` links (`openapi.source`): a URL or a local file. Nil when it links none.
+    var linkedSpecSource: SpecSource? {
+        collection.openAPI.flatMap { SpecSource(linked: $0.source, relativeTo: rootURL) }
+    }
+
+    /// Loads the linked spec when it is a local file. A URL is fetched by `AppModel.checkSpecNow()`, off the main actor.
     func loadLinkedLocalSpec() -> (parsed: ParsedSpec, url: URL)? {
-        guard let source = collection.openAPI?.source.trimmingCharacters(in: .whitespacesAndNewlines),
-              !source.isEmpty,
-              !source.contains("://") || source.hasPrefix("file://") else {
-            return nil
-        }
-        let fileURL: URL
-        if source.hasPrefix("file://"), let parsedURL = URL(string: source) {
-            fileURL = parsedURL
-        } else if source.hasPrefix("/") {
-            fileURL = URL(fileURLWithPath: source)
-        } else {
-            fileURL = rootURL.appendingPathComponent(source).standardizedFileURL
-        }
-        guard let data = try? Data(contentsOf: fileURL),
+        guard case let .file(fileURL)? = linkedSpecSource,
+              let data = try? Data(contentsOf: fileURL),
               let parsed = try? SpecParser.parse(data) else {
             return nil
         }

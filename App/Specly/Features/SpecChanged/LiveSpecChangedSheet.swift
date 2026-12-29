@@ -205,7 +205,8 @@ struct LiveSpecChangedSheet: View {
         let alreadyKept = model.authStore?.removedRequests.count ?? 0
         return HStack(spacing: Space.s) {
             Image(systemName: "lock.shield").foregroundStyle(Palette.ok.color).accessibilityHidden(true)
-            Text(verbatim: removed + alreadyKept == 0 ? String(localized: "Your edits are always kept.")
+            Text(verbatim: model.isDiskCollection ? String(localized: "Your requests stay as they are in the collection's files.")
+                 : removed + alreadyKept == 0 ? String(localized: "Your edits are always kept.")
                  : removed + alreadyKept == 1 ? String(localized: "Your edits are always kept. Kept: 1 request for an operation the spec removed.")
                  : String(localized: "Your edits are always kept. Kept: \(removed + alreadyKept) requests for operations the spec removed."))
                 .font(Typo.callout)
@@ -214,7 +215,7 @@ struct LiveSpecChangedSheet: View {
             Button("Later", action: onLater)
                 .buttonStyle(.speclySecondary)
                 .keyboardShortcut(.cancelAction)
-            Button("Update requests") {
+            Button(model.isDiskCollection ? String(localized: "Use New Spec") : String(localized: "Update requests")) {
                 model.applyPendingSpec(useSpec: useSpec)
                 onApplied()
             }
