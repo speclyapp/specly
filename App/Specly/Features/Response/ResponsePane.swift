@@ -402,8 +402,7 @@ struct ResponsePane: View {
         let testsCount = sample.scriptSummary?.tabBadgeCount
         let testsTone = sample.scriptSummary?.pillTone ?? .neutral
 
-        return HStack(spacing: Space.xs) {
-            SpeclySegmented(selection: $model.responseTab, items: [
+        let picker = SpeclySegmented(selection: $model.responseTab, items: [
                 .init(value: .body, title: String(localized: "Body")),
                 .init(value: .headers, title: String(localized: "Headers"), count: sample.headers.count),
                 .init(value: .timeline, title: String(localized: "Timeline")),
@@ -412,7 +411,24 @@ struct ResponsePane: View {
             ] + (showsTestsTab ? [
                 .init(value: .tests, title: String(localized: "Tests"), count: testsCount, tone: testsTone),
             ] : []))
-            Spacer()
+
+        return HStack(spacing: Space.xs) {
+            // Too many tabs for the pane: they scroll, with the selected one in view, and Save and Copy stay.
+            ViewThatFits(in: .horizontal) {
+                picker.fixedSize()
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) { picker.fixedSize() }
+                        .mask {
+                            HStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Space.l)
+                            }
+                        }
+                        .onAppear { proxy.scrollTo(model.responseTab) }
+                        .onChange(of: model.responseTab) { _, tab in withMotion(Motion.fast) { proxy.scrollTo(tab) } }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             ActionMorphButton(
                 title: String(localized: "Save"),
                 doneTitle: String(localized: "Saved"),
@@ -514,34 +530,81 @@ struct ResponseHeader: View {
     }
 
     /// One line at any width: when the row does not fit, the HTTP version goes first, then the
-    /// timing bar, then the size. Every item keeps its own text on one line.
+    /// timing bar, the size, the button titles, and last the buttons move into a menu. Every item
+    /// keeps its own text on one line.
     var body: some View {
         ViewThatFits(in: .horizontal) {
             row(version: true, timing: true, size: true)
             row(version: false, timing: true, size: true)
             row(version: false, timing: false, size: true)
             row(version: false, timing: false, size: false)
+            row(version: false, timing: false, size: true, titles: false)
+            row(version: false, timing: false, size: false, titles: false)
+            compactRow
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .font(Typo.digits(12))
         .labelStyle(CompactLabelStyle())
         .padding(Space.m)
     }
 
-    private func row(version: Bool, timing: Bool, size: Bool) -> some View {
+    private var statusLine: String {
+        "\(sample.statusCode) \(sample.statusText.isEmpty ? HTTPStatusText.phrase(sample.statusCode) : sample.statusText)"
+    }
+
+    private func statusPill(_ text: String) -> some View {
+        StatusPill(tone: sample.statusCode < 300 ? .ok : sample.statusCode < 500 ? .warn : .bad,
+                   text: text, showsDot: false, monospacedDigits: true)
+            .fixedSize()
+            .valueFlash(trigger: "\(sample.statusCode)-\(sample.durationMs)-\(sample.sizeBytes)")
+    }
+
+    private var latency: some View {
+        RollingMetricReadout(
+            symbol: "clock",
+            valueText: TimelinePhase.format(Double(sample.durationMs)),
+            numericValue: Double(sample.durationMs),
+            minWidth: 60,
+            accessibilityTitle: String(localized: "Latency")
+        )
+    }
+
+    /// The narrowest pane: the code without its phrase, the latency and every action in one menu. What is
+    /// left out is on the strip and the tabs below.
+    private var compactRow: some View {
+        HStack(spacing: Space.s) {
+            statusPill(String(sample.statusCode)).help(statusLine)
+            latency
+            Spacer(minLength: 0)
+            Menu {
+                if let copyForAI {
+                    Button(String(localized: "Copy for AI")) { _ = copyForAI() }
+                }
+                if canCompare, let openCompare {
+                    Button(String(localized: "Compare…"), action: openCompare)
+                }
+                if let togglePinBaseline {
+                    Button(isPinnedBaseline ? String(localized: "Unpin baseline") : String(localized: "Pin as baseline"),
+                           action: togglePinBaseline)
+                }
+                Divider()
+                Button(String(localized: "Show Timeline"), action: openTimeline)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(String(localized: "More response actions"))
+            .accessibilityLabel(String(localized: "More response actions"))
+        }
+    }
+
+    private func row(version: Bool, timing: Bool, size: Bool, titles: Bool = true) -> some View {
         HStack(spacing: Space.m) {
-            StatusPill(tone: sample.statusCode < 300 ? .ok : sample.statusCode < 500 ? .warn : .bad,
-                       text: "\(sample.statusCode) \(sample.statusText.isEmpty ? HTTPStatusText.phrase(sample.statusCode) : sample.statusText)",
-                       showsDot: false, monospacedDigits: true)
-                .fixedSize()
-                .valueFlash(trigger: "\(sample.statusCode)-\(sample.durationMs)-\(sample.sizeBytes)")
+            statusPill(statusLine)
             // Rolling numeric latency & size odometers (Zero-CLS, monospaced digits).
-            RollingMetricReadout(
-                symbol: "clock",
-                valueText: TimelinePhase.format(Double(sample.durationMs)),
-                numericValue: Double(sample.durationMs),
-                minWidth: 60,
-                accessibilityTitle: String(localized: "Latency")
-            )
+            latency
             if size {
                 RollingMetricReadout(
                     symbol: "arrow.down.doc",
@@ -636,29 +699,30 @@ struct ResponseHeader: View {
                                             : String(localized: "Pin as baseline"))
                     }
                     Button(action: openCompare) {
-                        Label(String(localized: "Compare…"), systemImage: "arrow.left.arrow.right")
-                            .oneLine()
+                        actionLabel(String(localized: "Compare…"), systemImage: "arrow.left.arrow.right", titles: titles)
                     }
                     .buttonStyle(.specly(.secondary, size: .small))
+                    .accessibilityLabel(String(localized: "Compare…"))
                     .help(String(localized: "Compare this response against baseline or previous runs"))
                 }
             } else if let togglePinBaseline {
                 Button(action: togglePinBaseline) {
-                    Label(
+                    actionLabel(
                         isPinnedBaseline ? String(localized: "Pinned") : String(localized: "Pin Baseline"),
-                        systemImage: isPinnedBaseline ? "pin.fill" : "pin"
+                        systemImage: isPinnedBaseline ? "pin.fill" : "pin",
+                        titles: titles
                     )
                     .foregroundStyle(isPinnedBaseline ? Theme.shared.accent.base.color : Palette.ink.color)
-                    .oneLine()
                 }
                 .buttonStyle(.specly(.secondary, size: .small))
+                .accessibilityLabel(isPinnedBaseline ? String(localized: "Unpin baseline") : String(localized: "Pin as baseline"))
                 .help(isPinnedBaseline
                       ? String(localized: "Pinned as baseline. Send another request to compare.")
                       : String(localized: "Pin this response as baseline to compare with the next send"))
             }
             if let copyForAI {
                 CopyActionButton(
-                    title: String(localized: "Copy for AI"),
+                    title: titles ? String(localized: "Copy for AI") : nil,
                     copiedTitle: String(localized: "Copied"),
                     symbol: "doc.on.doc",
                     kind: .secondary,
@@ -669,6 +733,18 @@ struct ResponseHeader: View {
                     action: copyForAI
                 )
             }
+        }
+    }
+}
+
+extension ResponseHeader {
+    /// A button's icon and title, or the icon alone when the row is short of room.
+    @ViewBuilder
+    private func actionLabel(_ title: String, systemImage: String, titles: Bool) -> some View {
+        if titles {
+            Label(title, systemImage: systemImage).oneLine()
+        } else {
+            Image(systemName: systemImage).font(.system(size: 11, weight: .medium))
         }
     }
 }

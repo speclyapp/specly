@@ -31,6 +31,10 @@ final class JSONTextView: NSTextView {
 
     private static let codeFont = Typo.nsCode()
     private static let noteFont = Typo.nsUI(size: 11, weight: .semibold)
+    /// Notes that cut their line's text in this pass, see `draw(_:)`.
+    private var coveredNotes: [(label: NSAttributedString, lineRect: NSRect, tone: AdaptiveColor, soft: AdaptiveColor)] = []
+    /// Under this width a cut note says nothing.
+    private static let minNoteWidth: CGFloat = 48
     private static let chipFont = Typo.nsDigits(size: 10, weight: .medium)
 
     /// Makes a scroll view holding a configured viewer and line-number ruler.
@@ -242,6 +246,51 @@ final class JSONTextView: NSTextView {
 
     // MARK: Inline spec annotations & optional type/size chips
 
+    /// Text is drawn after `drawBackground(in:)`, so a note that cuts its line is drawn here, over the text.
+    override func draw(_ dirtyRect: NSRect) {
+        coveredNotes.removeAll()
+        super.draw(dirtyRect)
+        for (label, lineRect, tone, soft) in coveredNotes {
+            let size = label.size()
+            let ellipsis = NSAttributedString(string: "…", attributes: [
+                .font: font ?? Self.noteFont,
+                .foregroundColor: tone.nsColor,
+            ])
+            let dots = ellipsis.size()
+            let noteX = max(lineRect.minX + 12, lineRect.maxX - 12 - ceil(size.width))
+            let patchX = noteX - 10 - ceil(dots.width)
+            let patch = NSRect(x: patchX, y: lineRect.minY, width: lineRect.maxX - patchX, height: lineRect.height)
+            Palette.codeBackground.nsColor.setFill()
+            patch.fill()
+            soft.nsColor.setFill()
+            patch.fill()
+            ellipsis.draw(at: NSPoint(x: patchX, y: lineRect.minY + (lineRect.height - dots.height) / 2))
+            label.draw(with: NSRect(x: noteX, y: lineRect.minY + (lineRect.height - size.height) / 2,
+                                    width: lineRect.maxX - 12 - noteX, height: size.height),
+                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+    }
+
+    private func noteLabel(_ note: LineAnnotation, tone: AdaptiveColor) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        return NSAttributedString(string: note.note, attributes: [
+            .font: Self.noteFont,
+            .foregroundColor: tone.nsColor,
+            .paragraphStyle: paragraph,
+        ])
+    }
+
+    /// Whether the line is one Specly added (`// "avatar" missing (required by spec)`), not part of the body.
+    private func isComment(line: Int) -> Bool {
+        guard let document else { return false }
+        let start = Int(document.lineStarts[line])
+        let end = line + 1 < document.lineCount ? Int(document.lineStarts[line + 1]) : document.length
+        let text = string as NSString
+        guard start < end, end <= text.length else { return false }
+        return text.substring(with: NSRange(location: start, length: end - start)).drop { $0 == " " }.hasPrefix("//")
+    }
+
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard let document, let layoutManager else { return }
@@ -277,16 +326,24 @@ final class JSONTextView: NSTextView {
                 tone.nsColor.setFill()
                 NSRect(x: lineRect.minX, y: lineRect.minY, width: 3, height: lineRect.height).fill()
 
-                let label = NSAttributedString(string: note.note, attributes: [
-                    .font: Self.noteFont,
-                    .foregroundColor: tone.nsColor,
-                ])
+                let label = noteLabel(note, tone: tone)
                 let size = label.size()
-                let noteX = lineRect.maxX - size.width - 12
-                label.draw(at: NSPoint(
-                    x: noteX,
-                    y: lineRect.minY + (lineRect.height - size.height) / 2))
-                rightLimitX = noteX - 10
+                let textEnd = textContainerOrigin.x + layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil).maxX
+                let room = lineRect.maxX - 12 - max(textEnd + 10, lineRect.minX + 12)
+                if room < ceil(size.width), isComment(line: line) {
+                    // The note wins over a `// "avatar" missing` line: `draw(_:)` puts it on top of the text.
+                    coveredNotes.append((label, lineRect, tone, soft))
+                } else {
+                    // A value is never covered: its note is cut when the pane is narrow, and left out when only a
+                    // few letters would fit (the tint still marks the line, the strip has the text).
+                    let width = min(ceil(size.width), room)
+                    if width >= min(ceil(size.width), Self.minNoteWidth) {
+                        let noteX = lineRect.maxX - 12 - width
+                        label.draw(with: NSRect(x: noteX, y: lineRect.minY + (lineRect.height - size.height) / 2, width: width, height: size.height),
+                                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                        rightLimitX = noteX - 10
+                    }
+                }
             }
 
             if let chip {

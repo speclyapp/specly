@@ -81,68 +81,11 @@ struct SpecCheckStrip: View {
     private func activeStrip(ok: Bool) -> some View {
         let tone = Self.tone(ok: ok, warningsOnly: sample.hasWarningsOnly, status: sample.statusCode)
         return VStack(alignment: .leading, spacing: Space.s) {
-            HStack(spacing: Space.s) {
-                Image(systemName: ok && !isFailure ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .accessibilityHidden(true)
-                // The title keeps one line; the summary after it gives up its room first: whole, then
-                // cut at the tail, then hidden once fewer than a few words would show.
-                Text(title)
-                    .font(Typo.heading)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                ViewThatFits(in: .horizontal) {
-                    summary
-                    summary
-                        .truncationMode(.tail)
-                        .frame(minWidth: 96, idealWidth: 96, maxWidth: .infinity, alignment: .leading)
-                    Color.clear.frame(width: 0, height: 0)
-                }
-                .help(sample.checkedAgainst)
-                Spacer(minLength: 0)
-                if !ok {
-                    HStack(spacing: 2) {
-                        if let openSpec {
-                            StripIconButton(
-                                symbol: "doc.text.magnifyingglass",
-                                title: String(localized: "Spec"),
-                                help: String(localized: "Show this response in the spec"),
-                                hoverTint: tone.foreground,
-                                action: openSpec
-                            )
-                        }
-                        if let ignoreFindings {
-                            StripIconButton(
-                                symbol: "eye.slash",
-                                title: String(localized: "Ignore"),
-                                help: String(localized: "Ignore these mismatches for this request"),
-                                hoverTint: tone.foreground,
-                                action: ignoreFindings
-                            )
-                        }
-                        StripIconButton(
-                            symbol: "doc.on.clipboard",
-                            title: String(localized: "Copy"),
-                            help: String(localized: "Copy a Markdown note for the backend team"),
-                            hoverTint: tone.foreground
-                        ) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(markdown, forType: .string)
-                            onCopy?()
-                        }
-                        if let openDrift {
-                            StripIconButton(
-                                symbol: "tablecells",
-                                title: String(localized: "Compare"),
-                                help: String(localized: "Compare field by field (⇧⌘D)"),
-                                hoverTint: tone.foreground,
-                                action: openDrift
-                            )
-                        }
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(2)
-                }
+            // Short of room, the buttons lose their titles, then move into a menu; the title is cut last.
+            ViewThatFits(in: .horizontal) {
+                headline(ok: ok) { actionButtons(tone: tone, titles: true) }
+                headline(ok: ok) { actionButtons(tone: tone, titles: false) }
+                headline(ok: ok, fixedTitle: false) { actionMenu }
             }
             .foregroundStyle(tone.foreground)
 
@@ -152,7 +95,7 @@ struct SpecCheckStrip: View {
                         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                             Circle().fill(issue.kind == .warning ? Palette.warn.color : Palette.bad.color).frame(width: 6, height: 6)
                                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }
-                            Text(issue.field).font(Typo.codeSmall.weight(.semibold))
+                            Text(issue.field).font(Typo.codeSmall.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                             Text(issue.message).font(Typo.callout).lineLimit(1).truncationMode(.tail)
                         }
                         .foregroundStyle(Palette.ink.color)
@@ -175,6 +118,91 @@ struct SpecCheckStrip: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    /// Icon, title, what it was checked against, then the actions.
+    private func headline(ok: Bool, fixedTitle: Bool = true, @ViewBuilder actions: () -> some View) -> some View {
+        HStack(spacing: Space.s) {
+            Image(systemName: ok && !isFailure ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .accessibilityHidden(true)
+            // The title keeps one line; the summary after it gives up its room first: whole, then
+            // cut at the tail, then hidden once fewer than a few words would show.
+            Text(title)
+                .font(Typo.heading)
+                .lineLimit(1)
+                .fixedSize(horizontal: fixedTitle && !ok, vertical: false)
+                .layoutPriority(1)
+            ViewThatFits(in: .horizontal) {
+                summary
+                summary
+                    .truncationMode(.tail)
+                    .frame(minWidth: 96, idealWidth: 96, maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(width: 0, height: 0)
+            }
+            // No ideal width of its own, so a long summary never costs the buttons their titles.
+            .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .help(sample.checkedAgainst)
+            if !ok {
+                actions()
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(2)
+            }
+        }
+    }
+
+    private struct StripAction: Identifiable {
+        let symbol: String
+        let title: String
+        let help: String
+        let run: () -> Void
+        var id: String { symbol }
+    }
+
+    private var actions: [StripAction] {
+        var list: [StripAction] = []
+        if let openSpec {
+            list.append(.init(symbol: "doc.text.magnifyingglass", title: String(localized: "Spec"),
+                              help: String(localized: "Show this response in the spec"), run: openSpec))
+        }
+        if let ignoreFindings {
+            list.append(.init(symbol: "eye.slash", title: String(localized: "Ignore"),
+                              help: String(localized: "Ignore these mismatches for this request"), run: ignoreFindings))
+        }
+        list.append(.init(symbol: "doc.on.clipboard", title: String(localized: "Copy"),
+                          help: String(localized: "Copy a Markdown note for the backend team")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(markdown, forType: .string)
+            onCopy?()
+        })
+        if let openDrift {
+            list.append(.init(symbol: "tablecells", title: String(localized: "Compare"),
+                              help: String(localized: "Compare field by field (⇧⌘D)"), run: openDrift))
+        }
+        return list
+    }
+
+    private func actionButtons(tone: Tone, titles: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(actions) { action in
+                StripIconButton(symbol: action.symbol, title: action.title, showsTitle: titles, help: action.help,
+                                hoverTint: tone.foreground, action: action.run)
+            }
+        }
+    }
+
+    private var actionMenu: some View {
+        Menu {
+            ForEach(actions) { action in
+                Button(action.title, systemImage: action.symbol, action: action.run)
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help(String(localized: "Actions for these findings"))
+        .accessibilityLabel(String(localized: "Actions for these findings"))
     }
 
     /// A 4xx or 5xx: the request did not work, even when the spec documents the status.
@@ -211,10 +239,11 @@ struct SpecCheckStrip: View {
     }
 }
 
-/// Spec strip action: icon and a one-word label, the tooltip says the rest.
+/// Spec strip action: icon and a one-word label (the icon alone in a narrow pane), the tooltip says the rest.
 private struct StripIconButton: View {
     let symbol: String
     let title: String
+    var showsTitle = true
     let help: String
     var hoverTint: Color = Palette.bad.color
     var action: () -> Void
@@ -225,9 +254,11 @@ private struct StripIconButton: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 11, weight: .medium))
-                Text(verbatim: title)
-                    .font(Typo.caption.weight(.medium))
-                    .lineLimit(1)
+                if showsTitle {
+                    Text(verbatim: title)
+                        .font(Typo.caption.weight(.medium))
+                        .lineLimit(1)
+                }
             }
             .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 6)
