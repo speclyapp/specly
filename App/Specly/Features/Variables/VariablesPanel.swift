@@ -295,11 +295,18 @@ struct VariablesPanel: View {
             if named.contains(where: { $0.name.trimmingCharacters(in: .whitespaces).isEmpty }) {
                 return String(localized: "Every variable needs a name (\(level.title)).")
             }
-            if let bad = named.first(where: { !Self.isValidName($0.name) }) {
-                return String(localized: "“\(bad.name)” is not a variable name: use letters, digits, _ . and -.")
-            }
-            if let reserved = named.first(where: { CredentialField.builtIn.contains($0.name) }) {
-                return String(localized: "{{\(reserved.name)}} is filled in by Specly and cannot be set here.")
+            // On disk `baseUrl` belongs to the environment file, and names a file already has never block Done.
+            let allowsBaseURL = model.isDiskCollection && level == .server
+            for row in named {
+                switch VariableNameRules.problem(name: row.name, original: row.original?.name, allowsBaseURL: allowsBaseURL) {
+                case nil: break
+                case .malformed?:
+                    return String(localized: "“\(row.name)” is not a variable name: use letters, digits, _ . and -.")
+                case .builtIn? where row.name == "baseUrl" && model.isDiskCollection:
+                    return String(localized: "Set {{baseUrl}} on the Environment tab, not on \(level.title).")
+                case .builtIn?:
+                    return String(localized: "{{\(row.name)}} is filled in by Specly and cannot be set here.")
+                }
             }
             let names = named.map(\.name)
             if let repeated = names.first(where: { name in names.filter { $0 == name }.count > 1 }) {
@@ -309,10 +316,7 @@ struct VariablesPanel: View {
         return nil
     }
 
-    static func isValidName(_ name: String) -> Bool {
-        !name.isEmpty && !name.hasPrefix("$")
-            && name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "_.-".unicodeScalars.contains($0) }
-    }
+    static func isValidName(_ name: String) -> Bool { VariableNameRules.isWellFormed(name) }
 
     private func save() {
         guard problem == nil, let store = model.authStore else { return }

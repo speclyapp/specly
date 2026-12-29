@@ -157,7 +157,7 @@ struct CredentialField: Hashable, Sendable {
     }
 
     /// Variables the server or the session fill, never asked for.
-    static let builtIn: Set<String> = ["baseUrl", "origin", "accessToken", "refreshToken", "tokenType"]
+    static let builtIn = VariableNameRules.builtIn
 
     /// The credentials an auth reads, in the order its templates name them.
     static func fields(for auth: Auth) -> [CredentialField] {
