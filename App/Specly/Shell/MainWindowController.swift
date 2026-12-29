@@ -251,6 +251,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     /// The share of the content split to restore after a layout flip, until the window has settled.
     private var pendingFraction: CGFloat?
 
+    /// Snapshots only: gives the response pane this width beside the request; nil goes back to half.
+    func setResponseWidth(_ width: CGFloat?) {
+        guard let splitView = contentSplit?.splitView, splitView.isVertical else { return }
+        let total = splitView.bounds.width
+        splitView.setPosition(width.map { total - $0 - splitView.dividerThickness } ?? (total / 2).rounded(), ofDividerAt: 0)
+    }
+
     private func applyPendingFraction() {
         guard let fraction = pendingFraction, let splitView = contentSplit?.splitView else { return }
         let length = splitView.isVertical ? splitView.bounds.width : splitView.bounds.height

@@ -24,7 +24,8 @@ final class DemoRecorder {
         delegate.model.localWritesOnly = true
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        NSApp.appearance = NSAppearance(named: .aqua)
+        let darkMode = ProcessInfo.processInfo.environment["SPECLY_DEMO_APPEARANCE"] == "dark"
+        NSApp.appearance = NSAppearance(named: darkMode ? .darkAqua : .aqua)
         Theme.shared.glassMode = .automatic
         Theme.shared.accentChoice = .green
         Theme.shared.simulateSolidSurfaces = false
@@ -38,7 +39,8 @@ final class DemoRecorder {
 
     func runPlaygroundOnly() async {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        NSApp.appearance = NSAppearance(named: .aqua)
+        let darkMode = ProcessInfo.processInfo.environment["SPECLY_DEMO_APPEARANCE"] == "dark"
+        NSApp.appearance = NSAppearance(named: darkMode ? .darkAqua : .aqua)
         Theme.shared.glassMode = .automatic
         Theme.shared.accentChoice = .green
         Theme.shared.simulateSolidSurfaces = false

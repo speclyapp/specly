@@ -24,6 +24,7 @@ final class SnapshotRunner {
     private var largeState: AppModel.ResponseState?
 
     private let perfOnly: Bool
+    private static let typeChipsKey = "response.showJSONTypeChips"
 
     private let sceneFilter: Set<String>?
 
@@ -49,6 +50,12 @@ final class SnapshotRunner {
     func run() async {
         // Mock data sends nothing over the network; the guard is on anyway, like every scripted run.
         model.localWritesOnly = true
+        // Scenes switch the JSON type chips, which `@AppStorage` keeps in the user's own defaults: put them back.
+        let savedTypeChips = UserDefaults.standard.object(forKey: Self.typeChipsKey)
+        func quit() {
+            UserDefaults.standard.set(savedTypeChips, forKey: Self.typeChipsKey)
+            NSApp.terminate(nil)
+        }
         let fm = FileManager.default
         try? fm.createDirectory(at: directory.appendingPathComponent("cached"), withIntermediateDirectories: true)
         if captureWindows {
@@ -59,7 +66,7 @@ final class SnapshotRunner {
         await measureLargeJSON()
         if perfOnly {
             writeIndex()
-            NSApp.terminate(nil)
+            quit()
             return
         }
 
@@ -96,7 +103,7 @@ final class SnapshotRunner {
         }
 
         writeIndex()
-        NSApp.terminate(nil)
+        quit()
     }
 
     // MARK: Scenes
@@ -133,8 +140,12 @@ final class SnapshotRunner {
         main.quickSwitchPanel.close()
         model.specChangesApplied = false
         model.specSync = .inSync(ago: "2 min ago")
+        model.sidebarModule = .collections
+        model.requestTab = .params
         model.responseTab = .body
         model.selectedRequestID = "getUser"
+        AppSettings.shared.responseLayout = .right
+        UserDefaults.standard.set(false, forKey: Self.typeChipsKey)
     }
 
     private func mainWindows() -> [NSWindow] {
@@ -261,7 +272,59 @@ final class SnapshotRunner {
                 showMain(); resetMain()
                 if let largeState { model.response = largeState }
             }, windows: mainWindows, tearDown: { [self] in model.response = .idle }),
-        ]
+            Scene(name: "main-envs", setUp: { [self] in
+                showMain(); resetMain()
+                model.sidebarModule = .environments
+                model.backend = .drifting
+                model.send(instant: true)
+            }, windows: mainWindows),
+            Scene(name: "main-history", setUp: { [self] in
+                showMain(); resetMain()
+                model.sidebarModule = .history
+                model.backend = .drifting
+                model.send(instant: true)
+            }, windows: mainWindows),
+            Scene(name: "main-types", setUp: { [self] in
+                showMain(); resetMain()
+                UserDefaults.standard.set(true, forKey: Self.typeChipsKey)
+                model.backend = .drifting
+                model.send(instant: true)
+            }, windows: mainWindows, tearDown: {
+                UserDefaults.standard.set(false, forKey: Self.typeChipsKey)
+            }),
+            Scene(name: "main-console", setUp: { [self] in
+                showMain(); resetMain()
+                model.backend = .drifting
+                model.send(instant: true)
+                model.responseTab = .console
+            }, windows: mainWindows),
+            Scene(name: "main-schema", setUp: { [self] in
+                showMain(); resetMain()
+                model.backend = .drifting
+                model.send(instant: true)
+                model.requestTab = .schema
+                model.responseTab = .spec
+            }, windows: mainWindows),
+            Scene(name: "main-bottom", setUp: { [self] in
+                showMain(); resetMain()
+                AppSettings.shared.responseLayout = .bottom
+                model.backend = .drifting
+                model.send(instant: true)
+            }, windows: mainWindows, tearDown: {
+                AppSettings.shared.responseLayout = .right
+            }),
+        ] + [300, 365, 485].map(narrowResponseScene)
+    }
+
+    /// The response pane dragged down to `width` points beside the request, with findings showing.
+    private func narrowResponseScene(_ width: CGFloat) -> Scene {
+        Scene(name: "main-narrow-\(Int(width))", settle: 1200, setUp: { [self] in
+            showMain(); resetMain()
+            model.backend = .drifting
+            model.send(instant: true)
+            try? await Task.sleep(for: .milliseconds(400))
+            main.setResponseWidth(width)
+        }, windows: mainWindows, tearDown: { [self] in main.setResponseWidth(nil) })
     }
 
     // MARK: Large JSON
