@@ -62,6 +62,8 @@ struct PawFixtureTests {
         try result.write(to: root, secretStore: store)
         #expect(try CollectionReader().read(at: root) == result.collection)
         #expect(try ImportSource.read(at: root) == result.source)
+        #expect(store.all.count == result.secrets.count)
+        for s in result.secrets { expectNoFile(at: root, holds: s.value) }
         #expect(throws: ImportResult.WriteError.self) { try result.write(to: root, secretStore: store) }
     }
 
@@ -75,7 +77,7 @@ struct PawFixtureTests {
         #expect(result.report.counts.environments == 2)
     }
 
-    @Test func fullV11SecretCandidatesAndDocumentMetadata() throws {
+    @Test func fullV11MovedSecretsAndDocumentMetadata() throws {
         let url = Fixtures.url("import/paw/full-v11/petstore.paw")
         let doc = try PawDocument(contentsOf: url)
         #expect(doc.storeType == "Binary")
@@ -84,14 +86,10 @@ struct PawFixtureTests {
         #expect(doc.documentName == "Pet Store Paw")
 
         let result = try PawImport.collection(contentsOf: url)
-        let candidateWhats = Set(result.report.secretCandidates.map { "\($0.path)|\($0.what)" })
-        #expect(candidateWhats.contains("Pets/Get pet|header X-API-Key"))
-        #expect(candidateWhats.contains("Pets/Create pet|auth password"))
-        #expect(candidateWhats.contains("Pets/Upload photo|auth token"))
-        #expect(candidateWhats.contains("Store - Orders/Place order|auth client secret"))
-        #expect(candidateWhats.contains("environment Local Dev|variable apiSecret"))
-        // Template-only Bearer token (`{{apiSecret}}`) is NOT flagged as a secret candidate.
-        #expect(!candidateWhats.contains("Store - Orders/Search|auth token"))
+        let from = Set(result.report.movedSecrets.flatMap(\.from))
+        #expect(from == ["Pets/Get pet · header X-API-Key", "Pets/Create pet · auth password", "Pets/Upload photo · auth token",
+                         "Store - Orders/Place order · auth client secret", "environment Local Dev · variable apiSecret"])
+        #expect(result.report.secretCandidates.isEmpty)
     }
 
     private func diff(_ a: SpeclyCollection, _ b: SpeclyCollection) {

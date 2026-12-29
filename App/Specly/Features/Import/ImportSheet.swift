@@ -564,7 +564,7 @@ struct ImportSheet: View {
     }
 }
 
-/// The import report: counts, then every item that did not map as it was, then values that look like secrets.
+/// The import report: counts, then every item that did not map as it was, then the secrets that go to the Keychain.
 private struct ReportView: View {
     let report: ImportReport
     /// Postman only: a cURL command is always one request.
@@ -609,6 +609,15 @@ private struct ReportView: View {
                 // Postman scripts: converted lines per request, as Coming from Postman shows them.
                 Text(verbatim: ScriptLines.summary(report.counts)).font(Typo.caption).foregroundStyle(Palette.muted.color)
                 ScrollView { ScriptLines(scripts: report.scripts) }.frame(maxHeight: 200)
+            }
+            if !report.movedSecrets.isEmpty {
+                let names = Array(Set(report.movedSecrets.map(\.name))).sorted()
+                Label {
+                    Text(verbatim: String(localized: "\(names.count) secrets will be moved to Keychain: \(names.joined(separator: ", "))"))
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: { Image(systemName: "lock.fill") }
+                    .font(Typo.caption).foregroundStyle(Palette.muted.color)
+                    .help(report.movedSecrets.flatMap(\.from).joined(separator: "\n"))
             }
             if !report.secretCandidates.isEmpty {
                 Text(verbatim: String(localized: "\(report.secretCandidates.count) values look like secrets: \(report.secretCandidates.prefix(3).map(\.what).joined(separator: ", "))"))

@@ -31,7 +31,9 @@ items:
     what: <request | folder | collection | environment | auth <type> | body | header X | variable X | script test | ...>
     why: <for changed and dropped>
 secretKeys: [{collection, environment, name}]     # filled by ImportResult.secrets; the values are never in the report
-secretCandidates: [{path, location, what}]        # literal credentials that would be written to a file
+secretCandidates: [{path, location, what}]        # cURL only: literal credentials in the command
+movedSecrets: [{name, environment?, from: [text]}] # Postman and Paw: credentials that went to the secret store (may be
+                                                  # omitted: none); no environment means every environment has it
 scripts:                                          # one per Postman script, in source order (may be omitted: none)
   - path: <request or folder display path, "" for the collection>
     location: <JSON pointer of the event: /item/0/event/1>
@@ -48,13 +50,32 @@ Every request, folder, environment and variable gets a `mapped` item. Anything c
 the reason, and anything left out a `dropped` item with the reason.
 
 A secret candidate is one of:
-- a capture (from a converted script line) whose name looks like that, as `capture <name>`
 - a variable whose name contains `token`, `secret`, `password`, `passwd`, `apikey`, `accesskey`, `privatekey`,
-  `credential`, `auth`, `session` or `cookie`, or ends in `key`
+  `credential`, `auth`, `session` or `cookie`, or ends in `key`, unless it ends in a word such as `url`, `type`,
+  `expiresIn` or `author` (`SecretHeuristics.plainEndings`)
 - a bearer token, basic password, API key value, client secret or refresh token in auth
 - an `Authorization`, `Cookie`, `X-API-Key`-like header
 
 A value made only of `{{templates}}` is never a candidate.
+
+### Secrets of Postman and Paw imports
+
+No credential is written to a file, `.specly/import-source.json` included. `SecretMover` replaces each one with
+`{{name}}`, and its value goes to `ImportResult.secrets`.
+
+- **Where it looks:** auth at every level; headers, query parameters (in the URL too), form fields, text parts and
+  JSON string values with a credential's name; the password in `user:password@host`; variables at every level. In JSON
+  a name that only ends in `key` does not count. Variables and fields whose value is a URL, `true` or `false` stay.
+  Descriptions, scripts and other text bodies are not searched.
+- **Only literal parts move:** `Bearer abc` becomes `Bearer {{authorization}}`, and references stay as they are.
+- **Names** come from the field (`X-API-Key` gives `xApiKey`). The same value under the same name is one secret; another
+  value, or a name the collection already uses, gets a number.
+- **Environments:** a literal environment variable becomes `secret: true` in that environment. Every other secret is
+  declared in every environment, or in a new one, `default`, when there is none.
+- **Variables:** a collection variable moves to the environments under its own name. A folder or request variable stays
+  and refers to the secret, because it wins over environments.
+- **Captures** whose name looks like a credential get `secret: true`.
+- **Re-import:** a secret keeps its name while it stays in the same place, so a stored value stays with its request.
 
 ## `postman/<case>/`
 
@@ -127,7 +148,7 @@ The kinds are `invalidJSON` (with line and column), `notPostman` and `unsupporte
 - **Variables:**
   - Collection, folder and request variables are kept in order. Numbers and booleans become text.
   - Disabled variables, `@` names and repeated names are dropped.
-  - A collection variable of type `secret` is written with an empty value, and is a secret candidate.
+  - A collection variable of type `secret` moves to the secret store whatever its name.
 - **Environments:**
   - Values become environment variables. Disabled values, `@` names and repeated names are dropped, and globals
     are imported as an environment.
@@ -203,7 +224,8 @@ pm.<target>.set(<name>, <value>)
     `[0]`, `['name']` and `["name"]`, with spaces allowed around them. With no accessor it is `$`. A name that is
     not a JSONPath name (one with `$`) goes in brackets, and `'` and `\` in a key are escaped.
   - `.length`, calls (`.toString()`), `?.`, computed indexes, operators, and anything else do not convert.
-- Every capture has the defaults `when: success`, `secret: false` and `enabled: true`.
+- Every capture has the defaults `when: success`, `secret: false` and `enabled: true`. The importer then sets
+  `secret: true` on names that look like credentials.
 - Two lines that set one name give two rules. The last one wins, as in Postman.
 
 **Aliases.** A top-level `const|let|var <id> = pm.response.json()` declares an alias. It is used only on later lines,

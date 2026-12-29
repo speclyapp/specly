@@ -35,7 +35,8 @@ items:
   path: Auth
   location: /item/0/event/1
   what: script test
-  why: 1 line kept disabled for safety; enable in the Scripts tab to run; only request test scripts convert to captures
+  why: 1 line kept disabled for safety; enable in the Scripts tab to run; only request
+    test scripts convert to captures
 - outcome: mapped
   path: Auth/Login
   location: /item/0/item/0
@@ -73,13 +74,7 @@ items:
   what: script prerequest
   why: 2 lines kept disabled for safety; enable in the Scripts tab to run
 secretKeys: []
-secretCandidates:
-- path: Auth/Login
-  location: /item/0/item/0/event/0
-  what: capture token
-- path: Auth/Login
-  location: /item/0/item/0/event/0
-  what: capture session
+secretCandidates: []
 scripts:
 - path: ''
   location: /event/0
@@ -118,6 +113,7 @@ scripts:
       name: token
       body: $.access_token
       scope: environment
+      secret: true
   - line: 3
     text: pm.collectionVariables.set("userId", json.user.id);
     capture:
@@ -131,6 +127,7 @@ scripts:
       name: session
       cookie: sid
       scope: environment
+      secret: true
   covered:
   - line: 6
     text: pm.test("ok", () => pm.response.to.have.status(200));

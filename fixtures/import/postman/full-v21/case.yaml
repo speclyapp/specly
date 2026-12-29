@@ -3,3 +3,5 @@ collection: collection.json
 environments: [dev.postman_environment.json]
 secrets:
   - {environment: "Dev local", name: token, value: dev-token-not-real}
+  - {environment: "Dev local", name: apiKey, value: plain-key-not-real}
+  - {environment: "Dev local", name: adminPassword, value: hunter2}

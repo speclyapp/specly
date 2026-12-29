@@ -2,6 +2,14 @@ variables:
   - name: baseUrl
     value: https://api.local.test
   - name: apiSecret
-    value: local-secret-not-real
+    secret: true
   - name: dbPassword
+    secret: true
+  - name: basicPassword
+    secret: true
+  - name: xApiKey
+    secret: true
+  - name: authToken
+    secret: true
+  - name: clientSecret
     secret: true

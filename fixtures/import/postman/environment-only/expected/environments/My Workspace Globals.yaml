@@ -2,7 +2,7 @@ variables:
   - name: region
     value: eu-west-1
   - name: session_cookie
-    value: abc123-not-real
+    secret: true
   - name: count
     value: "3"
   - name: pin

@@ -5,6 +5,8 @@ import SpeclyCore
 struct Walker {
     let version: PostmanImport.Version
     var report = ImportReport(source: .postmanCollection)
+    /// Variables Postman marks secret (``SecretMover/variableKey(_:_:)``), for the mover to take out.
+    var markedSecret = Set<String>()
     /// Postman item id to where the item went (for the next import).
     var ids: [String: ImportSource.Entry] = [:]
     /// The previous import's ids: an item seen before keeps its name (and so its file) when it stays in the same folder.
@@ -142,7 +144,6 @@ struct Walker {
         req.body = body(r["body"], rp + "/body", path)
         req.captures = captures
         req.scripts = scripts
-        report.secretCandidates += SecretHeuristics.candidates(in: req, path: path, location: rp)
         return req
     }
 
@@ -178,18 +179,17 @@ struct Walker {
             }
             report.counts.variables += 1
             if o["type"]?.stringValue == "secret" {
-                out.append(Variable(name: key, value: ""))
-                note(.changed, path, p, what,
-                     "Postman marks it secret; its value was not written. Define it as a secret in an environment")
-                report.secretCandidates.append(.init(path: path, location: p, what: what))
+                let value = text(Postman.text(o["value"]), path, p, what)
+                out.append(Variable(name: key, value: value))
+                markedSecret.insert(SecretMover.variableKey(path, key))
+                note(.changed, path, p, what, value.isEmpty
+                     ? "a secret with no value in the export; define it as a secret in an environment"
+                     : "Postman marks it secret; its value goes to the secret store, not the file")
                 continue
             }
             let value = text(Postman.text(o["value"]), path, p, what)
             out.append(Variable(name: key, value: value))
             note(.mapped, path, p, what)
-            if SecretHeuristics.looksSecret(name: key), !SecretHeuristics.isOnlyTemplates(value) {
-                report.secretCandidates.append(.init(path: path, location: p, what: what))
-            }
         }
         return out
     }
@@ -223,15 +223,18 @@ struct Walker {
                 note(.changed, path, p, what, "disabled in Postman; \(n) line\(n == 1 ? "" : "s") kept as a disabled script")
                 continue
             }
-            let r = PostmanScripts.convert(lines, listen: listen, convert: convert)
+            var r = PostmanScripts.convert(lines, listen: listen, convert: convert)
+            // A captured credential goes to the secret store too, not into the environment's file.
+            for i in r.converted.indices {
+                if let name = r.converted[i].capture?.name, SecretHeuristics.looksSecret(name: name) {
+                    r.converted[i].capture?.secret = true
+                }
+            }
             report.scripts.append(.init(path: path, location: p, listen: listen, converted: r.converted,
                                         covered: r.covered, kept: r.kept))
             report.counts.convertedLines += r.converted.count
             report.counts.coveredTests += r.covered.count
             captures += r.captures
-            for rule in r.captures where SecretHeuristics.looksSecret(name: rule.name) {
-                report.secretCandidates.append(.init(path: path, location: p, what: "capture \(rule.name)"))
-            }
             if !r.kept.isEmpty {
                 report.counts.keptScripts += 1
                 scripts.append(Script(listen: listen, enabled: false, exec: r.kept))

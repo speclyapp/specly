@@ -6,6 +6,28 @@
     " for %@": {},
     " · %lld endpoints": {},
     " · openapi.json @ 10:40": {},
+    "%lld secrets will be moved to Keychain: %@": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld secret will be moved to Keychain: %@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld secrets will be moved to Keychain: %@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "\"owner\" is not in enum [admin, member]": {},
     "#/components/schemas/User": {},
     "$.expiresIn, else the JWT exp": {},

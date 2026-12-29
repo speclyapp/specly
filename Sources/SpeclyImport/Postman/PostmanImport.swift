@@ -37,7 +37,7 @@ public enum PostmanImport {
             throw ImportError(.differentSource, "This collection was not imported from a Postman collection.")
         }
         let fresh = try run(data, environments: environments,
-                            options: Options(collectionID: current.id ?? source.base.id), previous: source.items)
+                            options: Options(collectionID: current.id ?? source.base.id), previous: source.items, base: source.base)
         let newID = fresh.source?.sourceID
         if let was = source.sourceID, let now = newID, was != now {
             throw ImportError(.differentSource,
@@ -46,14 +46,28 @@ public enum PostmanImport {
         let diff = ReloadDiffer.diff(loaded: source.base, edited: current, disk: fresh.collection)
         var merged = diff.merged
         merged.id = current.id
+        // An environment the user added needs the secrets the requests refer to as well.
+        var secrets = fresh.secrets
+        for i in merged.environments.indices {
+            let name = merged.environments[i].name
+            guard !fresh.collection.environments.contains(where: { $0.name == name }) else { continue }
+            for shared in fresh.report.movedSecrets where shared.environment == nil {
+                guard !merged.environments[i].variables.contains(where: { $0.name == shared.name }),
+                      let value = fresh.secrets.first(where: { $0.key.name == shared.name })?.value else { continue }
+                merged.environments[i].variables.append(EnvironmentVariable(name: shared.name, secret: true))
+                secrets.append(ImportedSecret(key: SecretKey(collection: merged.secretScope, environment: name, name: shared.name),
+                                              value: value))
+            }
+        }
         var report = fresh.report
         report.merge = MergeReport(diff)
         let next = ImportSource(kind: .postmanCollection, sourceID: newID ?? source.sourceID,
                                 items: fresh.source?.items ?? [:], base: fresh.collection)
-        return ReimportResult(collection: merged, report: report, secrets: fresh.secrets, source: next)
+        return ReimportResult(collection: merged, report: report, secrets: secrets, source: next)
     }
 
-    static func run(_ data: Data, environments: [Data], options: Options, previous: [String: ImportSource.Entry]) throws
+    static func run(_ data: Data, environments: [Data], options: Options, previous: [String: ImportSource.Entry],
+                    base: SpeclyCollection? = nil) throws
         -> ImportResult {
         let root = try parse(data)
         guard let obj = root.objectValue else { throw ImportError(.notPostman, "A Postman collection must be a JSON object.") }
@@ -87,7 +101,7 @@ public enum PostmanImport {
         var secrets: [ImportedSecret] = []
         var envNames = NameTable()
         for (n, envData) in environments.enumerated() {
-            var e = try environmentResult(envData, collectionScope: collection.secretScope, index: n, names: &envNames)
+            let e = try environmentResult(envData, collectionScope: collection.secretScope, index: n, names: &envNames)
             collection.environments.append(e.environment)
             secrets += e.secrets
             w.report.counts.environments += 1
@@ -95,10 +109,11 @@ public enum PostmanImport {
             w.report.counts.secrets += e.secrets.count
             for item in e.report.items { w.report.add(item) }
             w.report.secretKeys += e.report.secretKeys
-            w.report.secretCandidates += e.report.secretCandidates
-            e.report = ImportReport(source: .postmanEnvironment)
+            w.report.movedSecrets += e.report.movedSecrets
         }
         collection.environments.sort { $0.name < $1.name }
+        var mover = SecretMover(collection, previous: base)
+        mover.rewrite(&collection, marked: w.markedSecret)
         if options.extractBaseURL, let extracted = BaseURLExtractor.extract(into: &collection) {
             w.report.counts.variables += 1
             if let envName = extracted.environmentName {
@@ -120,6 +135,12 @@ public enum PostmanImport {
                 ))
             }
         }
+        if let made = mover.declare(in: &collection) {
+            w.report.counts.environments += 1
+            w.note(.changed, "environment \(made)", "/item", "environment", "made to hold the secrets the requests use")
+        }
+        w.report.add(mover)
+        secrets += mover.secrets
         let source = ImportSource(kind: .postmanCollection, sourceID: info["_postman_id"]?.stringValue?.lowercased(),
                                   items: w.ids, base: collection)
         return ImportResult(collection: collection, report: w.report, secrets: secrets, source: source)
@@ -129,7 +150,12 @@ public enum PostmanImport {
     /// `collectionScope` (secret values are keyed with it).
     public static func environment(_ data: Data, collectionScope: String) throws -> EnvironmentImportResult {
         var names = NameTable()
-        return try environmentResult(data, collectionScope: collectionScope, index: nil, names: &names)
+        var result = try environmentResult(data, collectionScope: collectionScope, index: nil, names: &names)
+        var mover = SecretMover(SpeclyCollection(id: collectionScope, name: "", environments: [result.environment]))
+        mover.rewrite(&result.environment)
+        result.report.add(mover)
+        result.secrets += mover.secrets
+        return result
     }
 
     // MARK: Environment
@@ -186,15 +212,13 @@ public enum PostmanImport {
                                      why: "a secret with no value in the export; set it before sending"))
                 } else {
                     secrets.append(ImportedSecret(key: skey, value: value))
+                    report.movedSecrets.append(.init(name: key, environment: name, from: ["\(path) · \(what)"]))
                     report.add(.init(.changed, path: path, location: loc, what: what,
                                      why: "Postman marks it secret; its value goes to the secret store, not the file"))
                 }
             } else {
                 vars.append(EnvironmentVariable(name: key, value: value))
                 report.add(.init(.mapped, path: path, location: loc, what: what))
-                if SecretHeuristics.looksSecret(name: key), !SecretHeuristics.isOnlyTemplates(value) {
-                    report.secretCandidates.append(.init(path: path, location: loc, what: what))
-                }
             }
         }
         report.counts.environments = 1

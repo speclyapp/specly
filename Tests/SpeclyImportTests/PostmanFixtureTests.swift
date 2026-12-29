@@ -36,6 +36,15 @@ func tempDir() -> URL {
     return url
 }
 
+/// No file under `root`, hidden ones included, holds `value` (a whole word: a short one can be part of an id).
+func expectNoFile(at root: URL, holds value: String) {
+    let pattern = "(?<![A-Za-z0-9-])" + NSRegularExpression.escapedPattern(for: value) + "(?![A-Za-z0-9-])"
+    for file in FileManager.default.enumerator(atPath: root.path)?.compactMap({ $0 as? String }) ?? [] {
+        let text = (try? String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)) ?? ""
+        #expect(text.range(of: pattern, options: .regularExpression) == nil, "secret value written to \(file)")
+    }
+}
+
 func decodeYAML<T: Decodable>(_ type: T.Type, _ url: URL) throws -> T {
     try YAMLDecoder().decode(T.self, from: String(decoding: try Data(contentsOf: url), as: UTF8.self))
 }
@@ -89,10 +98,7 @@ struct PostmanFixtureTests {
         #expect(store.all.count == result.secrets.count)
         for s in result.secrets {
             #expect(store.all[s.key] == s.value)
-            for file in FileManager.default.enumerator(atPath: root.path)?.compactMap({ $0 as? String }) ?? [] {
-                let text = (try? String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)) ?? ""
-                #expect(!text.contains(s.value), "secret value written to \(file)")
-            }
+            expectNoFile(at: root, holds: s.value)
         }
         #expect(throws: ImportResult.WriteError.self) { try result.write(to: root, secretStore: store) }
     }

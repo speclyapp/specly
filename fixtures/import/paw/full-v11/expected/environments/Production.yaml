@@ -1,3 +1,11 @@
 variables:
   - name: baseUrl
     value: https://api.example.com
+  - name: basicPassword
+    secret: true
+  - name: xApiKey
+    secret: true
+  - name: authToken
+    secret: true
+  - name: clientSecret
+    secret: true

@@ -7,8 +7,6 @@ variables:
     value: https://petshop.example.com/v1
   - name: pageSize
     value: "20"
-  - name: adminPassword
-    value: ""
 auth:
   type: bearer
   token: "{{token}}"

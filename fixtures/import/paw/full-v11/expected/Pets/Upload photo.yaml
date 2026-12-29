@@ -2,7 +2,7 @@ method: POST
 url: "{{baseUrl}}/pets/42/photo"
 auth:
   type: bearer
-  token: literal-token-not-real
+  token: "{{authToken}}"
 body:
   type: multipart
   parts:

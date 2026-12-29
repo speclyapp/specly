@@ -2,11 +2,11 @@ source: postmanCollection
 counts:
   folders: 1
   requests: 8
-  environments: 0
+  environments: 1
   variables: 0
-  secrets: 0
+  secrets: 2
   mapped: 16
-  changed: 6
+  changed: 7
   dropped: 3
 items:
 - outcome: mapped
@@ -119,11 +119,23 @@ items:
   path: Key without name
   location: /item/6/request/auth
   what: auth apiKey
-secretKeys: []
-secretCandidates:
-- path: login 2
-  location: /item/2/request
-  what: auth token
-- path: login 2
-  location: /item/2/request
-  what: header Authorization
+- outcome: changed
+  path: environment default
+  location: /item
+  what: environment
+  why: made to hold the secrets the requests use
+secretKeys:
+- collection: auth-kinds-collection
+  environment: default
+  name: authToken
+- collection: auth-kinds-collection
+  environment: default
+  name: authorization
+secretCandidates: []
+movedSecrets:
+- name: authToken
+  from:
+  - login 2 · auth token
+- name: authorization
+  from:
+  - login 2 · header Authorization

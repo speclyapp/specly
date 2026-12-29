@@ -4,7 +4,7 @@ counts:
   requests: 13
   environments: 1
   variables: 8
-  secrets: 1
+  secrets: 3
   mapped: 25
   changed: 18
   dropped: 6
@@ -33,8 +33,7 @@ items:
   path: ''
   location: /variable/3
   what: variable adminPassword
-  why: Postman marks it secret; its value was not written. Define it as a secret in
-    an environment
+  why: Postman marks it secret; its value goes to the secret store, not the file
 - outcome: dropped
   path: ''
   location: /variable/4
@@ -78,7 +77,8 @@ items:
   path: Pets/Get pet
   location: /item/0/item/1/event/0
   what: script test
-  why: 1 status test is covered by the spec check; 3 lines kept disabled for safety; enable in the Scripts tab to run
+  why: 1 status test is covered by the spec check; 3 lines kept disabled for safety;
+    enable in the Scripts tab to run
 - outcome: changed
   path: Pets/Get pet
   location: /item/0/item/1/request/url
@@ -247,13 +247,25 @@ secretKeys:
 - collection: 7c1d2e3f-0000-4a5b-8c9d-abcdef012345
   environment: Dev local
   name: shopKey
-secretCandidates:
-- path: ''
-  location: /variable/3
-  what: variable adminPassword
-- path: environment Dev local
-  location: environments[0]/values/3
-  what: variable apiKey
+- collection: 7c1d2e3f-0000-4a5b-8c9d-abcdef012345
+  environment: Dev local
+  name: apiKey
+- collection: 7c1d2e3f-0000-4a5b-8c9d-abcdef012345
+  environment: Dev local
+  name: adminPassword
+secretCandidates: []
+movedSecrets:
+- name: token
+  environment: Dev local
+  from:
+  - environment Dev local · variable token
+- name: adminPassword
+  from:
+  - variable adminPassword
+- name: apiKey
+  environment: Dev local
+  from:
+  - environment Dev local · variable apiKey
 scripts:
 - path: ''
   location: /event/0

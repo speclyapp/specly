@@ -4,7 +4,7 @@ counts:
   requests: 0
   environments: 1
   variables: 4
-  secrets: 1
+  secrets: 2
   mapped: 4
   changed: 2
   dropped: 3
@@ -54,7 +54,16 @@ secretKeys:
 - collection: existing-collection
   environment: My Workspace Globals
   name: pin
-secretCandidates:
-- path: environment My Workspace Globals
-  location: /values/1
-  what: variable session_cookie
+- collection: existing-collection
+  environment: My Workspace Globals
+  name: session_cookie
+secretCandidates: []
+movedSecrets:
+- name: pin
+  environment: My Workspace Globals
+  from:
+  - environment My Workspace Globals · variable pin
+- name: session_cookie
+  environment: My Workspace Globals
+  from:
+  - environment My Workspace Globals · variable session_cookie

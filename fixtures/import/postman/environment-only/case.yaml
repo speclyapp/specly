@@ -3,3 +3,4 @@ environment: globals.json
 collectionScope: existing-collection
 secrets:
   - {environment: My Workspace Globals, name: pin, value: "0000"}
+  - {environment: My Workspace Globals, name: session_cookie, value: abc123-not-real}

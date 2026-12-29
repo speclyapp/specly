@@ -1,0 +1,5 @@
+variables:
+  - name: authToken
+    secret: true
+  - name: authorization
+    secret: true

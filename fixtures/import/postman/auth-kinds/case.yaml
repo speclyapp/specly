@@ -1,3 +1,6 @@
 description: OAuth 2 client credentials and password grants, basic, bearer, API key in query, unsupported auth types, literal credentials, clashing and reserved names, a fixed collection id.
 collection: collection.json
 collectionID: auth-kinds-collection
+secrets:
+  - {environment: default, name: authToken, value: literal-token-not-real}
+  - {environment: default, name: authorization, value: another-literal-not-real}

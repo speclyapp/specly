@@ -91,9 +91,17 @@ Variables resolve in order from most specific to most general:
 
 ## 4. Secrets in macOS Keychain (Safe for Git)
 
-Sensitive values (API keys, Bearer tokens, OAuth client secrets, passwords) are stored in your **macOS Keychain** keyed by the collection's stable `id`, and are **never written into YAML files**.
+A variable marked `secret: true` in an environment keeps its value in your **macOS Keychain**, keyed by the collection's stable `id`. The YAML file only names it:
 
-- When importing from Postman or Paw, Specly detects secret fields and keeps their raw values out of the generated YAML.
+```yaml
+variables:
+  - name: authToken
+    secret: true
+```
+
+- **Importing from Postman or Paw:** passwords, tokens, API keys, client secrets and cookies move to the Keychain. The request refers to them as `{{authToken}}`, and each environment declares the name as a secret. The Import Report lists every one. A teammate who clones the collection sets their own values.
+- Specly finds them by field and variable name. It does not search descriptions, imported scripts or plain-text bodies, so check those before you commit.
+- A value you type straight into a request, or paste in a cURL command, is saved as you wrote it. Use a secret variable for credentials.
 - In **Copy for AI**, **Script Results**, and the **Timeline** wire preview, secret values are automatically redacted before display or copy.
 
 ---

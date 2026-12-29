@@ -3,7 +3,7 @@ url: "{{baseUrl}}/pets"
 auth:
   type: basic
   username: alice
-  password: basic-pass-not-real
+  password: "{{basicPassword}}"
 body:
   type: json
   content: "{\"name\":\"Milo\",\"kind\":\"cat\"}"

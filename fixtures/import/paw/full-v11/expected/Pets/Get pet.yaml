@@ -9,7 +9,7 @@ query:
     enabled: false
 headers:
   - name: X-API-Key
-    value: pet-key-not-real
+    value: "{{xApiKey}}"
   - name: X-Trace
     value: off
     enabled: false

@@ -5,7 +5,7 @@ auth:
   grantType: client_credentials
   tokenUrl: https://auth.example.com/oauth/token
   clientId: shop-cli
-  clientSecret: oauth-secret-not-real
+  clientSecret: "{{clientSecret}}"
   scope: "orders:write"
   clientAuthentication: body
   apply:

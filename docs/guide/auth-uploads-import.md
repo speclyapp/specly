@@ -56,13 +56,13 @@ Presigned URLs use cryptographic signatures (`X-Amz-Signature`, `X-Goog-Signatur
 
 Press **`⇧⌘I`** (`File › Import…`) or right-click a file in Finder and choose **Open With › Specly**.
 
-- **Postman Collections & Environments (v2.0 / v2.1):** imports folders, requests, GraphQL bodies, auth settings, and variables. Hardcoded common hosts are automatically extracted into `{{baseUrl}}` (with a default collection variable and matching environment, toggleable before import). Secrets are kept out of YAML, and imported Pre/Post scripts are preserved in disabled state until you explicitly enable them.
+- **Postman Collections & Environments (v2.0 / v2.1):** imports folders, requests, GraphQL bodies, auth settings, and variables. Hardcoded common hosts are automatically extracted into `{{baseUrl}}` (with a default collection variable and matching environment, toggleable before import). Credentials go to your Keychain, not into the YAML, and imported Pre/Post scripts are preserved in disabled state until you explicitly enable them.
 - **OpenAPI 3.0 / 3.1 & Swagger 2.0:** choose a local `.json` or `.yaml` spec in the **OpenAPI** tab (or choose **`File › Save as Collection…`** `⌥⌘S` from any open Live Mode API) to generate a plain-YAML collection where every request uses `{{baseUrl}}/path`, every declared server becomes an environment in `environments/*.yaml`, and the collection stays linked to the spec for live validation.
 - **Custom Server Override in Live Mode:** testing a production OpenAPI spec against `localhost` or `dev`? Pick **`Custom Server…`** in the toolbar Server dropdown (or press `⇧⌘E`) to add any dev/staging base URL without leaving Live Mode.
-- **Paw / RapidAPI (`.paw`):** choose the file in the **Paw** tab, drop it on the Import sheet, or open it from Finder. Imports environments, groups, requests, and headers.
+- **Paw / RapidAPI (`.paw`):** choose the file in the **Paw** tab, drop it on the Import sheet, or open it from Finder. Imports environments, groups, requests, and headers. Credentials go to your Keychain, not into the YAML.
 - **cURL:** paste any `curl` command to import headers, method, auth, query params, and body.
 
-Before writing any files to disk, Specly displays an **Import Report** summarizing every imported request, skipped item, and redacted secret.
+Before writing any files to disk, Specly displays an **Import Report** summarizing every imported request, skipped item, and secret that moves to your Keychain.
 
 To go the other direction, press **`⌥⇧⌘C`** (`Request › Copy as cURL`) to copy the current request as a clean shell `curl` command.
 

@@ -6,4 +6,6 @@ variables:
   - name: shopKey
     secret: true
   - name: apiKey
-    value: plain-key-not-real
+    secret: true
+  - name: adminPassword
+    secret: true

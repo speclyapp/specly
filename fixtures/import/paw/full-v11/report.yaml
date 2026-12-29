@@ -4,7 +4,7 @@ counts:
   requests: 7
   environments: 2
   variables: 6
-  secrets: 0
+  secrets: 9
   mapped: 20
   changed: 10
   dropped: 5
@@ -50,12 +50,14 @@ items:
   path: Pets/Upload photo
   location: /items/0/children/2/body/keyValues/1
   what: body part file
-  why: the file path comes from the machine that exported it; check it exists, or copy the file into files/
+  why: the file path comes from the machine that exported it; check it exists, or
+    copy the file into files/
 - outcome: changed
   path: Pets/Upload photo
   location: /items/0/children/2/body/keyValues/2
   what: body part bookmark
-  why: Paw stores a macOS file bookmark without a plain path; imported as an empty file slot
+  why: Paw stores a macOS file bookmark without a plain path; imported as an empty
+    file slot
 - outcome: mapped
   path: Store - Orders
   location: /items/1
@@ -64,7 +66,8 @@ items:
   path: Store - Orders
   location: /items/1/name
   what: name
-  why: '''Store / Orders'' became ''Store - Orders'' (names are file names and unique in a folder)'
+  why: '''Store / Orders'' became ''Store - Orders'' (names are file names and unique
+    in a folder)'
 - outcome: mapped
   path: Store - Orders/Place order
   location: /items/1/children/0
@@ -104,12 +107,14 @@ items:
   path: Store - Orders/Upload invoice
   location: /items/1/children/2/headers/3
   what: header X-JWT
-  why: Paw dynamic value 'com.example.JWTDynamicValue' is not supported; kept as '{{dyn:JWTDynamicValue}}' until replaced
+  why: Paw dynamic value 'com.example.JWTDynamicValue' is not supported; kept as '{{dyn:JWTDynamicValue}}'
+    until replaced
 - outcome: changed
   path: Store - Orders/Upload invoice
   location: /items/1/children/2/body
   what: body
-  why: the file path comes from the machine that exported it; check it exists, or copy the file into files/
+  why: the file path comes from the machine that exported it; check it exists, or
+    copy the file into files/
 - outcome: dropped
   path: Store - Orders/Upload invoice
   location: /items/1/children/2/test
@@ -145,7 +150,8 @@ items:
   path: environment Local Dev
   location: /environments/0/variables/2
   what: variable dbPassword
-  why: Paw Keychain variable has no value in the .paw file; set the secret before sending
+  why: Paw Keychain variable has no value in the .paw file; set the secret before
+    sending
 - outcome: dropped
   path: environment Local Dev
   location: /environments/0/variables/3
@@ -168,19 +174,48 @@ secretKeys:
 - collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
   environment: Local Dev
   name: dbPassword
-secretCandidates:
-- path: Pets/Get pet
-  location: /items/0/children/0
-  what: header X-API-Key
-- path: Pets/Create pet
-  location: /items/0/children/1
-  what: auth password
-- path: Pets/Upload photo
-  location: /items/0/children/2
-  what: auth token
-- path: Store - Orders/Place order
-  location: /items/1/children/0
-  what: auth client secret
-- path: environment Local Dev
-  location: /environments/0/variables/1
-  what: variable apiSecret
+- collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  environment: Local Dev
+  name: apiSecret
+- collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  environment: Local Dev
+  name: basicPassword
+- collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  environment: Local Dev
+  name: xApiKey
+- collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  environment: Local Dev
+  name: authToken
+- collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  environment: Local Dev
+  name: clientSecret
+- collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  environment: Production
+  name: basicPassword
+- collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  environment: Production
+  name: xApiKey
+- collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  environment: Production
+  name: authToken
+- collection: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  environment: Production
+  name: clientSecret
+secretCandidates: []
+movedSecrets:
+- name: basicPassword
+  from:
+  - Pets/Create pet · auth password
+- name: xApiKey
+  from:
+  - Pets/Get pet · header X-API-Key
+- name: authToken
+  from:
+  - Pets/Upload photo · auth token
+- name: clientSecret
+  from:
+  - Store - Orders/Place order · auth client secret
+- name: apiSecret
+  environment: Local Dev
+  from:
+  - environment Local Dev · variable apiSecret

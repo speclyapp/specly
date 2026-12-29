@@ -45,7 +45,24 @@ public struct ImportReport: Codable, Equatable, Sendable {
         }
     }
 
-    /// A value that looks like a credential but would be written to a file. The UI offers to move it into a secret.
+    /// A credential the import keeps out of every file: a `secret: true` environment variable, its value in
+    /// ``ImportResult/secrets``. Never holds the value.
+    public struct MovedSecret: Codable, Equatable, Sendable {
+        /// The variable that refers to it.
+        public var name: String
+        /// The one environment it belongs to. Nil: every environment has it.
+        public var environment: String?
+        /// Where it was: `Pets/Get pet · header X-API-Key`.
+        public var from: [String]
+
+        public init(name: String, environment: String? = nil, from: [String]) {
+            self.name = name
+            self.environment = environment
+            self.from = from
+        }
+    }
+
+    /// A value in a pasted cURL command that looks like a credential. Postman and Paw imports move theirs (``MovedSecret``).
     public struct SecretCandidate: Codable, Equatable, Sendable {
         public var path: String
         public var location: String
@@ -163,25 +180,29 @@ public struct ImportReport: Codable, Equatable, Sendable {
     /// The secret store keys the import fills (values are in ``ImportResult/secrets``, never here).
     public var secretKeys: [SecretKey]
     public var secretCandidates: [SecretCandidate]
+    /// The credentials that go to the secret store, in the order found.
+    public var movedSecrets: [MovedSecret]
     /// For a re-import: how the source's changes merged with the user's collection.
     public var merge: MergeReport?
     /// Every Postman script, in source order: what converted to captures, what is covered, what was kept.
     public var scripts: [ScriptReport]
 
     public init(source: Source, counts: Counts = Counts(), items: [Item] = [], secretKeys: [SecretKey] = [],
-                secretCandidates: [SecretCandidate] = [], merge: MergeReport? = nil, scripts: [ScriptReport] = []) {
+                secretCandidates: [SecretCandidate] = [], movedSecrets: [MovedSecret] = [], merge: MergeReport? = nil,
+                scripts: [ScriptReport] = []) {
         self.scripts = scripts
         self.source = source
         self.counts = counts
         self.items = items
         self.secretKeys = secretKeys
         self.secretCandidates = secretCandidates
+        self.movedSecrets = movedSecrets
         self.merge = merge
     }
 
-    enum CodingKeys: String, CodingKey { case source, counts, items, secretKeys, secretCandidates, merge, scripts }
+    enum CodingKeys: String, CodingKey { case source, counts, items, secretKeys, secretCandidates, movedSecrets, merge, scripts }
 
-    /// `scripts` may be omitted (none), so reports from before it read unchanged.
+    /// `scripts` and `movedSecrets` may be omitted (none), so reports from before them read unchanged.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         source = try c.decode(Source.self, forKey: .source)
@@ -189,6 +210,7 @@ public struct ImportReport: Codable, Equatable, Sendable {
         items = try c.decode([Item].self, forKey: .items)
         secretKeys = try c.decode([SecretKey].self, forKey: .secretKeys)
         secretCandidates = try c.decode([SecretCandidate].self, forKey: .secretCandidates)
+        movedSecrets = try c.decodeIfPresent([MovedSecret].self, forKey: .movedSecrets) ?? []
         merge = try c.decodeIfPresent(MergeReport.self, forKey: .merge)
         scripts = try c.decodeIfPresent([ScriptReport].self, forKey: .scripts) ?? []
     }
@@ -200,6 +222,13 @@ public struct ImportReport: Codable, Equatable, Sendable {
         case .changed: counts.changed += 1
         case .dropped: counts.dropped += 1
         }
+    }
+
+    /// Records what a ``SecretMover`` moved.
+    mutating func add(_ mover: SecretMover) {
+        movedSecrets += mover.moved
+        secretKeys += mover.secrets.map(\.key)
+        counts.secrets += mover.secrets.count
     }
 
     /// Items that changed or were dropped: what the user must look at.

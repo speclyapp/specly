@@ -4,11 +4,13 @@ captures:
   - name: token
     body: $.access_token
     scope: environment
+    secret: true
   - name: userId
     body: $.user.id
   - name: session
     cookie: sid
     scope: environment
+    secret: true
 scripts:
   - listen: test
     enabled: false

@@ -65,8 +65,16 @@ struct PawWalker {
         collection.order = order
         collection.environments = buildEnvironments(collectionScope: collection.secretScope)
 
+        var mover = SecretMover(collection)
+        mover.rewrite(&collection)
+        if let made = mover.declare(in: &collection) {
+            report.counts.environments += 1
+            note(.changed, "environment \(made)", "/environments", "environment", "made to hold the secrets the requests use")
+        }
+        report.add(mover)
+
         let source = ImportSource(kind: .paw, sourceID: document.documentID?.lowercased(), items: ids, base: collection)
-        return ImportResult(collection: collection, report: report, secrets: [], source: source)
+        return ImportResult(collection: collection, report: report, secrets: mover.secrets, source: source)
     }
 
     // MARK: Groups and requests
@@ -178,7 +186,6 @@ struct PawWalker {
             note(.dropped, path, loc + "/test", "test", "Paw request tests are not imported")
         }
 
-        report.secretCandidates += SecretHeuristics.candidates(in: req, path: path, location: loc)
         return req
     }
 
@@ -377,9 +384,6 @@ struct PawWalker {
             out.append(Variable(name: name, value: value))
             report.counts.variables += 1
             note(.mapped, path, itemLoc, what)
-            if SecretHeuristics.looksSecret(name: name), !SecretHeuristics.isOnlyTemplates(value) {
-                report.secretCandidates.append(.init(path: path, location: itemLoc, what: what))
-            }
         }
         return out
     }
@@ -612,9 +616,6 @@ struct PawWalker {
                 vars.append(EnvironmentVariable(name: key, value: value))
                 report.counts.variables += 1
                 note(.mapped, path, varLoc, what)
-                if SecretHeuristics.looksSecret(name: key), !SecretHeuristics.isOnlyTemplates(value) {
-                    report.secretCandidates.append(.init(path: path, location: varLoc, what: what))
-                }
             }
 
             report.counts.environments += 1
