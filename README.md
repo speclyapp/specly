@@ -63,10 +63,7 @@ Specly is the missing fourth: native on macOS, plain YAML in Git, live OpenAPI c
 | macOS 14+ (Apple Silicon) | Desktop App (one-line script / DMG) | `curl -fsSL https://specly.app/install.sh \| bash` or [GitHub Releases](https://github.com/speclyapp/specly/releases/latest) |
 | macOS 14+ & Linux | CLI (`specly run`, `specly mcp`) | Build from source with Swift 6 (`swift build -c release --product specly`) |
 
-> **Unsigned preview build note:** Because `v0.x` preview releases are ad-hoc signed and not yet notarized with an Apple Developer ID, macOS Gatekeeper may show *"Specly is damaged and can't be opened"* on first launch after installing via Homebrew or manual DMG. The one-line `curl` installer clears quarantine automatically; otherwise run once:
-> ```bash
-> xattr -cr /Applications/Specly.app
-> ```
+> From v0.6.2, Specly releases are signed with an Apple Developer ID and notarized by Apple, so they open without a Gatekeeper warning. If you update from an earlier ad-hoc build, macOS may ask once whether Specly can use the items it saved in your Keychain: choose **Always Allow**.
 
 ## Supported protocols and formats
 
