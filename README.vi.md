@@ -63,10 +63,7 @@ Specly đi theo hướng thứ tư: app native cho macOS, lưu YAML thuần tron
 | macOS 14+ (Apple Silicon) | App desktop (script 1 dòng / DMG) | `curl -fsSL https://specly.app/install.sh \| bash` hoặc [GitHub Releases](https://github.com/speclyapp/specly/releases/latest) |
 | macOS 14+ & Linux | CLI (`specly run`, `specly mcp`) | Build từ mã nguồn bằng Swift 6 (`swift build -c release --product specly`) |
 
-> **Lưu ý bản preview chưa notarize:** Các bản `v0.x` hiện ký ad-hoc nên macOS Gatekeeper có thể báo *"Specly is damaged and can't be opened"* lần đầu mở sau khi cài bằng Homebrew hoặc tải file `.dmg`. Lệnh `curl` một dòng đã tự gỡ cờ quarantine; nếu cài qua Homebrew hoặc `.dmg`, chạy lệnh sau một lần:
-> ```bash
-> xattr -cr /Applications/Specly.app
-> ```
+> Từ bản v0.6.2, Specly được ký bằng Apple Developer ID và đã được Apple notarize, nên mở được ngay, không bị Gatekeeper chặn. Nếu bạn cập nhật từ một bản ký ad-hoc trước đây, macOS có thể hỏi một lần xem Specly có được dùng các mục nó đã lưu trong Keychain không: chọn **Always Allow** (Luôn cho phép).
 
 ## Giao thức và định dạng hỗ trợ
 

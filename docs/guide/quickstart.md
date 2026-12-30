@@ -26,13 +26,9 @@ curl -fsSL https://specly.app/install.sh | bash
 
 1. Download the latest `Specly-*-arm64.dmg` from [GitHub Releases](https://github.com/speclyapp/specly/releases/latest).
 2. Open the DMG and drag **Specly** into **Applications**.
-3. Because `v0.x` preview releases are ad-hoc signed (not yet notarized with an Apple Developer ID), macOS Gatekeeper may display *"Specly is damaged and can't be opened"* after a Homebrew or browser DMG install. Clear the quarantine flag once:
+3. Open Specly from Applications, Spotlight, or Finder. From v0.6.2, releases are signed with an Apple Developer ID and notarized by Apple, so Gatekeeper lets them open without a warning.
 
-```bash
-xattr -cr /Applications/Specly.app
-```
-
-After running this once, Specly opens normally from Applications, Spotlight, or Finder.
+If you update from an earlier ad-hoc build, macOS may ask once whether Specly can use the items it saved in your Keychain: choose **Always Allow**.
 
 ### Build from Source
 
