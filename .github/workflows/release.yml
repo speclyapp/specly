@@ -103,8 +103,11 @@ jobs:
                 --password "$APPLE_APP_PASSWORD" \
                 --wait
               xcrun stapler staple "$APP"
+              echo "SIGNED_NOTARIZED=true" >> "$GITHUB_ENV"
+            else
+              echo "::warning::signed but not notarized: APPLE_ID, APPLE_TEAM_ID or APPLE_APP_PASSWORD is missing"
+              echo "SIGNED_NOTARIZED=false" >> "$GITHUB_ENV"
             fi
-            echo "SIGNED_NOTARIZED=true" >> "$GITHUB_ENV"
           else
             echo "Apple Developer ID secrets not configured; re-signing ad-hoc preview build."
             codesign --force --deep --sign - "$APP"
