@@ -38,7 +38,7 @@ enum SecretHeuristics {
             guard text.contains(where: { $0.isLetter || $0.isNumber }) else { out += text; return }
             let lead = text.prefix { $0.isWhitespace }
             let trail = String(text.reversed().prefix { $0.isWhitespace }.reversed())
-            out += lead + replace(String(text.dropFirst(lead.count).dropLast(trail.count))) + trail
+            out += String(lead) + replace(String(text.dropFirst(lead.count).dropLast(trail.count))) + trail
         }
         var start = value.startIndex
         for m in value.matches(of: /\{\{\s*[^\s{}]+\s*\}\}/) {
@@ -57,11 +57,11 @@ enum SecretHeuristics {
             return value.split(separator: ";", omittingEmptySubsequences: false).map { pair in
                 guard let eq = pair.firstIndex(of: "=") else { return String(pair) }
                 let cookie = pair[..<eq].trimmingCharacters(in: .whitespaces)
-                return pair[...eq] + replace("cookie \(cookie)", String(pair[pair.index(after: eq)...]))
+                return String(pair[...eq]) + replace("cookie \(cookie)", String(pair[pair.index(after: eq)...]))
             }.joined(separator: ";")
         }
         let rest = literalPart(value)
-        return value.dropLast(rest.count) + replace(name, rest)
+        return String(value.dropLast(rest.count)) + replace(name, rest)
     }
 
     /// A URL with a password (`user:password@host`) and credential query values replaced. The text is as it is in the
@@ -85,7 +85,7 @@ enum SecretHeuristics {
             let plain = name.removingPercentEncoding ?? name
             return all || isSecretField(name: plain, value: value) ? "\(name)=\(replace(plain, value))" : String(pair)
         }.joined(separator: "&")
-        return url[...mark] + query + url[end...]
+        return String(url[...mark]) + query + String(url[end...])
     }
 
     /// JSON text with the string values of credential fields replaced. The text is as it is in the JSON, still escaped,
