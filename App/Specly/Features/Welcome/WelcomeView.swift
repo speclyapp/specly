@@ -14,13 +14,21 @@ struct WelcomeView: View {
     var recents: [RecentCollection]? = nil
     var recentsStore: RecentsStore = .shared
     var onOpenRecent: (RecentCollection) -> Void = { _ in }
+    var onOpenICloudCollection: (String) -> Void = { _ in }
 
     @Environment(Theme.self) private var theme
+    @Bindable private var sync = CloudSyncCoordinator.shared
+    @Bindable private var settings = AppSettings.shared
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var shownRecents: [RecentCollection] {
         recents ?? recentsStore.recents
+    }
+
+    private var shownICloudCollections: [SyncedCollectionSummary] {
+        guard canEditRecents, settings.iCloudSyncEnabled, sync.isEligibleForICloudSync else { return [] }
+        return sync.syncedCollections
     }
 
     var body: some View {
@@ -78,6 +86,32 @@ struct WelcomeView: View {
 
     private var right: some View {
         VStack(alignment: .leading, spacing: Space.s) {
+            if !shownICloudCollections.isEmpty {
+                HStack {
+                    SectionLabel(text: String(localized: "iCloud"))
+                    Spacer()
+                    Button {
+                        sync.syncNow()
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Palette.muted.color)
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "Sync with iCloud now"))
+                }
+                .padding(.horizontal, Space.s)
+
+                VStack(spacing: 2) {
+                    ForEach(shownICloudCollections.prefix(4)) { item in
+                        ICloudCollectionRow(summary: item) {
+                            onOpenICloudCollection(item.id)
+                        }
+                    }
+                }
+                .padding(.bottom, Space.s)
+            }
+
             HStack {
                 SectionLabel(text: String(localized: "Recent"))
                 Spacer()
@@ -213,6 +247,51 @@ private struct StartAction: View {
                     RoundedRectangle(cornerRadius: Radius.m, style: .continuous).fill(Palette.selection.color)
                 }
             }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct ICloudCollectionRow: View {
+    let summary: SyncedCollectionSummary
+    var action: () -> Void = {}
+    @State private var hovering = false
+
+    private var detailText: String {
+        let reqText = summary.requestCount == 1
+            ? String(localized: "1 request")
+            : String(localized: "\(summary.requestCount) requests")
+        return "\(reqText) · iCloud"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.m) {
+                Image(systemName: "icloud")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.muted.color)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: summary.name)
+                        .font(Typo.body.weight(.medium))
+                        .foregroundStyle(Palette.ink.color)
+                        .lineLimit(1)
+                    Text(verbatim: detailText)
+                        .font(Typo.caption)
+                        .foregroundStyle(Palette.muted.color)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Palette.faint.color)
+                    .opacity(hovering ? 1 : 0)
+            }
+            .padding(.horizontal, Space.s)
+            .padding(.vertical, Space.s)
+            .background(hovering ? Palette.selection.color : .clear, in: RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

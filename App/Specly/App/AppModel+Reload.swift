@@ -61,9 +61,12 @@ extension AppModel {
 
         if needsDiskPersist {
             performDiskSelfWrite {
-                _ = try? updatedStore.persist()
+                _ = try? updatedStore.persist(syncToCloud: true)
             }
         } else {
+            performDiskSelfWrite {
+                _ = try? updatedStore.persist(syncToCloud: false)
+            }
             reloadCoordinator.updateLoadedSnapshot(pending.diskCollection)
         }
 
@@ -216,6 +219,115 @@ extension AppModel {
         }
 
         walk(&collection.items, remaining: folderSegments[...])
+    }
+
+    // MARK: iCloud Sync pull-side live reload & merge
+
+    /// Subscribes to remote CloudKit pulls so edits made on another Mac merge cleanly into the
+    /// open YAML collection via `ReloadDiffer` (or surface `ReloadConflictSheet` when conflicting
+    /// with unsaved local drafts).
+    func startObservingCloudSync() {
+        guard mode == .live else { return }
+        cloudSyncTask?.cancel()
+        cloudSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for await change in CloudSyncCoordinator.shared.observeRemoteChanges() {
+                guard !Task.isCancelled else { break }
+                switch change {
+                case let .collectionUpdated(id, remote):
+                    self.applyRemoteCloudCollectionUpdate(id: id, remote: remote)
+                case let .collectionRemoved(id):
+                    self.handleRemoteCloudCollectionRemoval(id: id)
+                case .settingsUpdated, .historyUpdated:
+                    break
+                }
+            }
+        }
+    }
+
+    func stopObservingCloudSync() {
+        cloudSyncTask?.cancel()
+        cloudSyncTask = nil
+    }
+
+    /// Reconciles an incoming remote CloudKit collection snapshot against the currently open disk collection.
+    func applyRemoteCloudCollectionUpdate(id: String, remote: SpeclyCollection) {
+        guard mode == .live,
+              AppSettings.shared.iCloudSyncEnabled,
+              LicenseManager.shared.canUseICloudSync,
+              let diskStore else {
+            return
+        }
+
+        let openID = CloudKitStorageProvider.canonicalCollectionID(for: diskStore.collection)
+        guard openID == id else { return }
+
+        let loaded = reloadCoordinator.loadedCollection ?? diskStore.collection
+        let local = currentEditedDiskCollection() ?? diskStore.collection
+
+        // Normalize implicit `id == name` injected during push so header comparison never causes a false diff.
+        var normalizedRemote = remote
+        if loaded.id == nil, normalizedRemote.id == loaded.name {
+            normalizedRemote.id = nil
+        }
+
+        if normalizedRemote == loaded {
+            return
+        }
+
+        let diff = ReloadDiffer.diff(loaded: loaded, edited: local, disk: normalizedRemote)
+        guard !diff.isEmpty else { return }
+
+        if diff.conflicts.isEmpty {
+            let updatedStore = makeReloadedStore(
+                rootURL: diskStore.rootURL,
+                collection: diff.merged,
+                preferredEnvironment: diskStore.activeEnvironmentName
+            )
+            replaceDiskStore(updatedStore)
+            performDiskSelfWrite {
+                _ = try? updatedStore.persist(syncToCloud: false)
+            }
+            reloadCoordinator.updateLoadedSnapshot(normalizedRemote)
+            syncWorkspaceAfterReload(updatedStore, keptEdits: Set(diff.keptEdits), forceRefreshItems: [])
+
+            if pendingReloadConflict != nil {
+                withMotion(Motion.fast) {
+                    pendingReloadConflict = nil
+                }
+            }
+
+            let totalChanged = diff.added.count + diff.removed.count + diff.changed.count
+            let title = totalChanged == 1
+                ? String(localized: "Synced 1 change from iCloud")
+                : String(localized: "Synced \(totalChanged) changes from iCloud")
+            let detail = Self.cleanReloadDetail(for: diff)
+            reloadToasts.push(title, detail: detail, symbol: "icloud.and.arrow.down", tone: .ok, key: "icloud-sync")
+        } else {
+            let pending = PendingReloadConflict(
+                diff: diff,
+                diskCollection: normalizedRemote,
+                localCollection: local,
+                detectedAt: Date()
+            )
+            withMotion(Motion.base) {
+                pendingReloadConflict = pending
+            }
+            onReloadConflictDetected?()
+        }
+    }
+
+    private func handleRemoteCloudCollectionRemoval(id: String) {
+        guard mode == .live, let diskStore else { return }
+        let openID = CloudKitStorageProvider.canonicalCollectionID(for: diskStore.collection)
+        guard openID == id else { return }
+        reloadToasts.push(
+            String(localized: "Collection removed from iCloud"),
+            detail: String(localized: "Your local YAML files were kept on disk."),
+            symbol: "icloud.slash",
+            tone: .neutral,
+            key: "icloud-removed"
+        )
     }
 
     private static func cleanReloadDetail(for diff: ReloadDiff) -> String? {

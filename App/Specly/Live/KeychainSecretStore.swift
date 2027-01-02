@@ -11,15 +11,27 @@ import SpeclyOpenAPI
 ///   name cannot collide with the separator.
 /// - The login keychain (file-based), so an ad-hoc signed build works without a keychain entitlement. macOS may ask
 ///   once per new build signature before it reads an item an older build wrote.
-/// - Accessible after first unlock (`kSecAttrAccessibleAfterFirstUnlock`), on this Mac only: not synchronised to
-///   iCloud (`kSecAttrSynchronizable` false).
+/// - Accessible after first unlock (`kSecAttrAccessibleAfterFirstUnlock`), on this Mac only by default
+///   (`kSecAttrSynchronizable` false). When the user opts into iCloud Keychain sync (Individual Pro) on a
+///   signed build with `keychain-access-groups`, writes can synchronize via `kSecAttrSynchronizable = true`
+///   and `kSecUseDataProtectionKeychain = true`.
 struct KeychainSecretStore: SecretStore {
     static let service = "dev.specly.secrets"
 
     let service: String
+    /// Optional dynamic flag controlling whether secrets synchronize via iCloud Keychain.
+    let synchronizableProvider: @Sendable () -> Bool
 
-    init(service: String = KeychainSecretStore.service) {
+    init(
+        service: String = KeychainSecretStore.service,
+        synchronizable: @escaping @Sendable () -> Bool = { false }
+    ) {
         self.service = service
+        self.synchronizableProvider = synchronizable
+    }
+
+    private var effectiveSynchronizable: Bool {
+        synchronizableProvider() && CloudKitEntitlementProbe.hasKeychainAccessGroupEntitlement()
     }
 
     func secret(for key: SecretKey) throws -> String? {
@@ -77,12 +89,16 @@ struct KeychainSecretStore: SecretStore {
     }
 
     private func baseQuery(for key: SecretKey) -> [String: Any] {
-        [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: Self.account(for: key),
-            kSecAttrSynchronizable as String: false,
+            kSecAttrSynchronizable as String: effectiveSynchronizable ? kCFBooleanTrue! : kCFBooleanFalse!,
         ]
+        if effectiveSynchronizable {
+            query[kSecUseDataProtectionKeychain as String] = true
+        }
+        return query
     }
 
     private static func failure(_ status: OSStatus, _ action: String, _ key: SecretKey) -> SecretStoreError {

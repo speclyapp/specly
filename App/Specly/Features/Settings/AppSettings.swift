@@ -172,6 +172,8 @@ final class AppSettings {
         static let clientCertificates = "settings.network.clientCertificates"
         static let disabledPluginIDs = "settings.plugins.disabledIDs"
         static let customShortcuts = "settings.shortcuts.v1"
+        static let iCloudSyncEnabled = "settings.sync.iCloudEnabled"
+        static let iCloudSyncSecrets = "settings.sync.iCloudSecrets"
     }
 
     private static let proxyPasswordKey = SecretKey(collection: "app-settings", environment: "network", name: "proxy.password")
@@ -248,6 +250,17 @@ final class AppSettings {
     /// Plugin identifiers disabled by the user in Settings > Plugins.
     var disabledPluginIDs: Set<String> {
         didSet { defaults.set(disabledPluginIDs.sorted(), forKey: Key.disabledPluginIDs) }
+    }
+
+    // MARK: iCloud Sync settings (Individual Pro)
+
+    /// Enables Layer 2 CloudKit Private DB sync across the user's Macs.
+    var iCloudSyncEnabled: Bool {
+        didSet { defaults.set(iCloudSyncEnabled, forKey: Key.iCloudSyncEnabled) }
+    }
+    /// Opt-in: stores new Keychain secrets with `kSecAttrSynchronizable = true` when signed with Keychain Access Group entitlement.
+    var iCloudSyncSecrets: Bool {
+        didSet { defaults.set(iCloudSyncSecrets, forKey: Key.iCloudSyncSecrets) }
     }
 
     /// Stored overrides for customizable shortcuts (`nil` value = explicitly cleared; missing key = default).
@@ -364,6 +377,9 @@ final class AppSettings {
         } else {
             disabledPluginIDs = []
         }
+
+        iCloudSyncEnabled = defaults.bool(forKey: Key.iCloudSyncEnabled)
+        iCloudSyncSecrets = defaults.bool(forKey: Key.iCloudSyncSecrets)
 
         if let data = defaults.data(forKey: Key.customShortcuts),
            let decoded = try? JSONDecoder().decode([String: StoredShortcutOverride].self, from: data) {

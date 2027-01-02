@@ -66,6 +66,7 @@ enum MainMenu {
         let menu = NSMenu(title: "Specly")
         menu.addItem(item("About Specly", #selector(AppDelegate.showAbout(_:)), target: target))
         menu.addItem(item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:)), target: target))
+        menu.addItem(item("Manage License…", #selector(AppDelegate.showLicenseSettings(_:)), target: target))
         menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(AppDelegate.showSettings(_:)), ",", target: target))
         menu.addItem(.separator())

@@ -451,8 +451,12 @@ final class DiskCollectionStore {
     }
 
     @discardableResult
-    func persist() throws -> WriteReport {
-        try writer.write(collection, to: rootURL)
+    func persist(syncToCloud: Bool = true) throws -> WriteReport {
+        let report = try writer.write(collection, to: rootURL)
+        if syncToCloud && (!report.written.isEmpty || !report.removed.isEmpty) {
+            CloudSyncCoordinator.shared.enqueueCollectionSave(collection)
+        }
+        return report
     }
 
     // MARK: Tree helpers

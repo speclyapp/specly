@@ -25,6 +25,11 @@ targets:
     info:
       path: Specly/Info.plist
       properties:
+        SpeclyBuildDate: "2027-01-02"
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.specly.app
+            CFBundleURLSchemes:
+              - specly
         CFBundleDocumentTypes:
           - CFBundleTypeName: OpenAPI or Specly YAML
             CFBundleTypeRole: Editor

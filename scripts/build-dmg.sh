@@ -86,7 +86,11 @@ fi
 
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
   echo "Signing $APP_PATH (hardened runtime)"
-  codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP_PATH"
+  SIGN_ARGS=(--force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY")
+  if [[ -n "${SPECLY_ENTITLEMENTS:-}" && -f "${SPECLY_ENTITLEMENTS}" ]]; then
+    SIGN_ARGS+=(--entitlements "$SPECLY_ENTITLEMENTS")
+  fi
+  codesign "${SIGN_ARGS[@]}" "$APP_PATH"
   codesign --verify --deep --strict "$APP_PATH"
   if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     ZIP_DIR="$(mktemp -d)"

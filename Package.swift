@@ -30,10 +30,13 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0"..<"6.0.0"),
     ],
     targets: [
-        // Domain model, YAML collection format, environments, platform protocols. Depends on no other Specly target.
+        // Domain model, YAML collection format, environments, platform protocols, and offline Ed25519 licensing. Depends on no other Specly target.
         .target(
             name: "SpeclyCore",
-            dependencies: [.product(name: "Yams", package: "Yams")]
+            dependencies: [
+                .product(name: "Yams", package: "Yams"),
+                .product(name: "Crypto", package: "swift-crypto"),
+            ]
         ),
         // HTTPTransport protocol and the SwiftNIO implementation (timing, exact bytes, HTTP/2, WebSocket, SSE).
         .target(
@@ -153,7 +156,12 @@ let package = Package(
         .target(name: "SpeclyTestSupport", path: "Tests/SpeclyTestSupport"),
         .testTarget(
             name: "SpeclyCoreTests",
-            dependencies: ["SpeclyCore", "SpeclyTestSupport", .product(name: "Yams", package: "Yams")]
+            dependencies: [
+                "SpeclyCore",
+                "SpeclyTestSupport",
+                .product(name: "Yams", package: "Yams"),
+                .product(name: "Crypto", package: "swift-crypto"),
+            ]
         ),
         .testTarget(
             name: "SpeclyHTTPTests",

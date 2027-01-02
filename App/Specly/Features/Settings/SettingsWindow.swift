@@ -10,8 +10,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case shortcuts
     case network
     case spec
+    case sync
     case mcp
     case plugins
+    case license
 
     var id: String { rawValue }
 
@@ -22,8 +24,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .shortcuts: String(localized: "Shortcuts")
         case .network: String(localized: "Network & TLS")
         case .spec: String(localized: "Spec")
+        case .sync: String(localized: "iCloud Sync")
         case .mcp: String(localized: "MCP")
         case .plugins: String(localized: "Plugins")
+        case .license: String(localized: "License")
         }
     }
 
@@ -34,8 +38,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .shortcuts: String(localized: "Record and customize keyboard shortcuts synced to the menu bar.")
         case .network: String(localized: "SSL verification, HTTP or SOCKS5 proxy, and mTLS client certificates.")
         case .spec: String(localized: "Automatic OpenAPI refetch and drift checks.")
+        case .sync: String(localized: "Sync YAML collections across your Macs with CloudKit Private DB.")
         case .mcp: String(localized: "Connect AI coding agents to Specly without leaking secrets.")
         case .plugins: String(localized: "Built-in extensions, code generators, and sandboxed QuickJS plugins.")
+        case .license: String(localized: "Offline Ed25519 commercial license key and Perpetual Fallback status.")
         }
     }
 
@@ -46,8 +52,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .shortcuts: "keyboard"
         case .network: "network.badge.shield.half.filled"
         case .spec: "doc.text.magnifyingglass"
+        case .sync: "icloud"
         case .mcp: "cpu"
         case .plugins: "puzzlepiece.extension"
+        case .license: "key.horizontal"
         }
     }
 }
@@ -95,6 +103,11 @@ final class SettingsWindowController: NSWindowController {
     func show() {
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    func open(tab: SettingsTab) {
+        navigation.selectedTab = tab
+        show()
     }
 }
 
@@ -192,10 +205,14 @@ private struct SettingsRootView: View {
                     NetworkSettingsView()
                 case .spec:
                     SpecSettingsView()
+                case .sync:
+                    SyncSettingsView()
                 case .mcp:
                     MCPSettingsView()
                 case .plugins:
                     PluginsSettingsView()
+                case .license:
+                    LicenseSettingsView()
                 }
             }
             .padding(.horizontal, Space.xl)

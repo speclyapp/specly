@@ -5,6 +5,9 @@
 .build/
 .swiftpm/
 build/
+App/build-local/
+App/build-release/
+dist/
 DerivedData/
 *.xcodeproj/
 *.xcworkspace/

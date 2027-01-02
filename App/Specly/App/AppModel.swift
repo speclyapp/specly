@@ -168,6 +168,8 @@ final class AppModel {
     var pendingReloadConflict: PendingReloadConflict?
     /// Watches the open disk collection folder for outside YAML changes.
     let reloadCoordinator = CollectionReloadCoordinator()
+    /// Subscribes to remote CloudKit Private DB pulls for the currently open disk collection.
+    var cloudSyncTask: Task<Void, Never>?
     /// Hooks for `MainWindowController` to open the conflict sheet or refresh chrome after reload.
     @ObservationIgnored var onReloadConflictDetected: (() -> Void)?
     @ObservationIgnored var onDiskCollectionReloaded: (() -> Void)?
@@ -353,6 +355,7 @@ final class AppModel {
     func open(_ api: LiveAPI, specHeaders: [HTTPHeader] = []) {
         sendTask?.cancel()
         stopWatchingDiskCollection()
+        stopObservingCloudSync()
         diskStore = nil
         linkedSpec = nil
         live = api
@@ -399,6 +402,7 @@ final class AppModel {
     func closeWorkspace() {
         sendTask?.cancel()
         stopWatchingDiskCollection()
+        stopObservingCloudSync()
         stopSpecChecks()
         BuiltInSampleServer.shared.stop()
         isSampleServerRunning = false
@@ -548,6 +552,13 @@ final class AppModel {
         responseTab = .body
         startSpecChecks()
         startWatchingDiskCollection(store)
+        startObservingCloudSync()
+    }
+
+    /// Materializes a synced iCloud collection into its local YAML mirror folder and opens it.
+    func openICloudCollection(id: String) async throws {
+        let mirrorURL = try await CloudSyncCoordinator.shared.materializeCollection(id: id)
+        try openDiskCollection(at: mirrorURL)
     }
 
     func replaceDiskStore(_ store: DiskCollectionStore) {

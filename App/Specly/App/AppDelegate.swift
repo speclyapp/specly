@@ -41,6 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.show()
     }
 
+    @objc func showLicenseSettings(_ sender: Any?) {
+        SettingsWindowController.shared.open(tab: .license)
+        activateUnlessScripted()
+    }
+
     @objc func checkForUpdates(_ sender: Any?) {
         UpdateCoordinator.shared.checkForUpdates(interactive: true)
     }
@@ -64,6 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 && !scripted
                 && options.screen != "main"
                 && options.openURL == nil)
+
+        if !scripted && !SecretStoreChoice.inMemory && !options.mock {
+            CloudSyncCoordinator.shared.startIfEnabled()
+        }
 
         if !scripted && !willShowOnboarding && !SecretStoreChoice.inMemory && AppSettings.shared.checkForUpdatesAutomatically {
             Task { @MainActor [weak self] in
@@ -171,6 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleOpenedURLs(_ urls: [URL]) {
+        if let deepLink = urls.first(where: { $0.scheme?.lowercased() == "specly" }) {
+            handleDeepLink(deepLink)
+            return
+        }
         guard let url = urls.first(where: \.isFileURL) else { return }
         welcomeWindow?.orderOut(nil)
         onboardingController?.dismissSilently()
@@ -221,6 +234,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 5. OpenAPI / Swagger .yaml / .yml / .json -> Open Server directly against local spec file
         mainWindow?.presentOpenServer(instant: false, url: url.path, autoStart: true)
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        let host = (url.host ?? "").lowercased()
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let queryItems = components?.queryItems ?? []
+
+        switch host {
+        case "activate", "redeem":
+            if let key = queryItems.first(where: { $0.name == "key" })?.value,
+               !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                LicenseManager.shared.activateAndRecordFeedback(rawKey: key)
+            }
+            SettingsWindowController.shared.open(tab: .license)
+            activateUnlessScripted()
+        case "license", "account":
+            SettingsWindowController.shared.open(tab: .license)
+            activateUnlessScripted()
+        case "sync":
+            SettingsWindowController.shared.open(tab: .sync)
+            activateUnlessScripted()
+        default:
+            break
+        }
     }
 
     private static func enclosingSpeclyCollectionRoot(for fileURL: URL) -> URL? {
@@ -363,6 +400,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenRecent: { [weak self] recent in
                 guard let self else { return }
                 self.openRecent(recent)
+            },
+            onOpenICloudCollection: { [weak self] collectionID in
+                guard let self else { return }
+                self.openICloudCollection(id: collectionID)
             })
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 780, height: 524),
@@ -384,6 +425,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.setSampleServerRunning(false)
         } else {
             openSampleAPI(sender)
+        }
+    }
+
+    func openICloudCollection(id: String) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let mirrorURL = try await CloudSyncCoordinator.shared.materializeCollection(id: id)
+                self.dismissWelcomeSheet()
+                let controller = self.ensureMainWindow()
+                try controller.openDiskCollectionOrThrow(at: mirrorURL)
+                self.showMainWindow(nil)
+            } catch {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = String(localized: "Could not open iCloud collection")
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: String(localized: "OK"))
+                alert.runModal()
+            }
         }
     }
 

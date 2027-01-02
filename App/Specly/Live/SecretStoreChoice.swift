@@ -1,3 +1,4 @@
+import Foundation
 import SpeclyCore
 
 /// The secret store the whole app uses, chosen once from the launch arguments.
@@ -11,7 +12,11 @@ enum SecretStoreChoice {
     static let inMemory: Bool = usesMemory(CommandLine.arguments)
 
     /// The shared store: one instance, so the sign-in flow and spec credentials see the same values.
-    static let shared: any SecretStore = inMemory ? InMemorySecretStore() : KeychainSecretStore()
+    static let shared: any SecretStore = inMemory
+        ? InMemorySecretStore()
+        : KeychainSecretStore(synchronizable: {
+            UserDefaults.standard.bool(forKey: "settings.sync.iCloudSecrets")
+        })
 
     static func usesMemory(_ arguments: [String]) -> Bool {
         arguments.contains { ["--in-memory-secrets", "--snapshot", "--live-snapshot"].contains($0) }
