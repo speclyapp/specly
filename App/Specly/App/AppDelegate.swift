@@ -637,7 +637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showAbout(_ sender: Any?) {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.6.2"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.7.0"
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Specly",
             .applicationVersion: version,
