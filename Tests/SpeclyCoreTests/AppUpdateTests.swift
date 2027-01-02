@@ -112,6 +112,14 @@ struct AppUpdateTests {
         #expect(AppUpdatePolicy.isBundlePathReplaceable("/usr/local/bin/specly") == false)
     }
 
+    @Test("Update feed tries Specly proxy first with GitHub fallback and coarse User-Agent")
+    func releaseFeedEndpointsAndUserAgent() {
+        #expect(AppUpdatePolicy.releaseCheckEndpoints.count == 2)
+        #expect(AppUpdatePolicy.releaseCheckEndpoints[0].host == "account.specly.app")
+        #expect(AppUpdatePolicy.releaseCheckEndpoints[1].host == "api.github.com")
+        #expect(AppUpdatePolicy.updateUserAgent(currentVersion: "0.7.0", arch: "arm64") == "Specly/0.7.0 (arm64)")
+    }
+
     @Test("Release notes parser splits headings, bullets, and paragraphs")
     func releaseNotesBlocks() {
         let md = """

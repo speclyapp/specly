@@ -40,75 +40,95 @@ final class UpdateCoordinator {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.1"
     }
 
-    /// Checks GitHub's `releases/latest` endpoint. Silent on background checks; presents clear
-    /// native feedback when triggered manually via `Specly › Check for Updates…`.
+    /// Checks Specly's cached release proxy (with automatic fallback to GitHub `releases/latest`).
+    /// Silent on background checks; presents clear native feedback when triggered manually via
+    /// `Specly › Check for Updates…`. Respects `AppSettings.shared.checkForUpdatesAutomatically`.
     func checkForUpdates(interactive: Bool) {
         guard !isChecking else { return }
         isChecking = true
         let current = currentVersion
+        let userAgent = AppUpdatePolicy.updateUserAgent(currentVersion: current)
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.isChecking = false }
 
-            var request = URLRequest(url: AppUpdatePolicy.latestReleaseAPIURL)
-            request.timeoutInterval = 10
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            request.setValue("Specly/\(current)", forHTTPHeaderField: "User-Agent")
+            var lastError: Error?
+            var lastHTTPStatus: Int?
+            var payloadData: Data?
+            var sawNotFound = false
 
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse else {
-                    if interactive { self.presentCheckNotice(title: String(localized: "Could not check for updates"), message: String(localized: "Received an unexpected response from GitHub.")) }
-                    return
-                }
-                if http.statusCode == 404 {
-                    if interactive {
-                        self.presentCheckNotice(
-                            title: String(localized: "You're up to date"),
-                            message: String(localized: "Specly \(current) is the latest version available.")
-                        )
+            for endpoint in AppUpdatePolicy.releaseCheckEndpoints {
+                var request = URLRequest(url: endpoint)
+                request.timeoutInterval = 10
+                request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+                request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+
+                do {
+                    let (data, response) = try await URLSession.shared.data(for: request)
+                    guard let http = response as? HTTPURLResponse else { continue }
+                    if http.statusCode == 200 {
+                        payloadData = data
+                        break
                     }
-                    return
-                }
-                guard http.statusCode == 200 else {
-                    if interactive {
-                        self.presentCheckNotice(
-                            title: String(localized: "Could not check for updates"),
-                            message: String(localized: "GitHub returned HTTP \(http.statusCode). Try again in a moment.")
-                        )
+                    if http.statusCode == 404 {
+                        sawNotFound = true
+                        break
                     }
-                    return
-                }
-
-                guard let release = AppUpdatePolicy.evaluateGitHubRelease(data: data, currentVersion: current) else {
-                    if interactive {
-                        self.presentCheckNotice(
-                            title: String(localized: "You're up to date"),
-                            message: String(localized: "Specly \(current) is the latest version.")
-                        )
-                    }
-                    return
-                }
-
-                if !interactive, AppSettings.shared.skippedUpdateVersion == release.version {
-                    return
-                }
-
-                let capability = await Self.inspectAutoInstallCapability(release: release)
-                self.availableRelease = release
-                self.canAutoInstall = capability.allowed
-                self.manualInstallReason = capability.reason
-                self.stage = .prompt
-                self.presentUpdateWindow()
-            } catch {
-                if interactive {
-                    self.presentCheckNotice(
-                        title: String(localized: "Could not check for updates"),
-                        message: error.localizedDescription
-                    )
+                    lastHTTPStatus = http.statusCode
+                } catch {
+                    lastError = error
                 }
             }
+
+            if sawNotFound {
+                if interactive {
+                    self.presentCheckNotice(
+                        title: String(localized: "You're up to date"),
+                        message: String(localized: "Specly \(current) is the latest version available.")
+                    )
+                }
+                return
+            }
+
+            guard let data = payloadData else {
+                if interactive {
+                    let message: String
+                    if let status = lastHTTPStatus {
+                        message = String(localized: "Update server returned HTTP \(status). Try again in a moment.")
+                    } else if let lastError {
+                        message = lastError.localizedDescription
+                    } else {
+                        message = String(localized: "Received an unexpected response from the update server.")
+                    }
+                    self.presentCheckNotice(
+                        title: String(localized: "Could not check for updates"),
+                        message: message
+                    )
+                }
+                return
+            }
+
+            guard let release = AppUpdatePolicy.evaluateGitHubRelease(data: data, currentVersion: current) else {
+                if interactive {
+                    self.presentCheckNotice(
+                        title: String(localized: "You're up to date"),
+                        message: String(localized: "Specly \(current) is the latest version.")
+                    )
+                }
+                return
+            }
+
+            if !interactive, AppSettings.shared.skippedUpdateVersion == release.version {
+                return
+            }
+
+            let capability = await Self.inspectAutoInstallCapability(release: release)
+            self.availableRelease = release
+            self.canAutoInstall = capability.allowed
+            self.manualInstallReason = capability.reason
+            self.stage = .prompt
+            self.presentUpdateWindow()
         }
     }
 

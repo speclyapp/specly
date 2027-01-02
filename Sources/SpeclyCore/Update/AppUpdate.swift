@@ -143,8 +143,20 @@ public enum ReleaseNoteBlock: Equatable, Sendable {
 /// Pure, cross-platform GitHub Release update evaluator, checksum parser, and macOS bundle safety checks.
 public enum AppUpdatePolicy {
     public static let githubRepo = "speclyapp/specly"
-    public static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/\(githubRepo)/releases/latest")!
+    public static let githubLatestReleaseAPIURL = URL(string: "https://api.github.com/repos/\(githubRepo)/releases/latest")!
+    public static let latestReleaseAPIURL = URL(string: "https://account.specly.app/api/updates/latest")!
+    /// Ordered update feed endpoints: Specly's cached proxy first (avoids GitHub 60/hr IP rate limits),
+    /// with automatic fallback to GitHub's official Releases API.
+    public static let releaseCheckEndpoints: [URL] = [
+        latestReleaseAPIURL,
+        githubLatestReleaseAPIURL,
+    ]
     public static let releasesPageURL = URL(string: "https://github.com/\(githubRepo)/releases/latest")!
+
+    /// Coarse User-Agent carrying only app version and CPU architecture (zero device IDs or user identifiers).
+    public static func updateUserAgent(currentVersion: String, arch: String = currentArch) -> String {
+        "Specly/\(currentVersion) (\(arch))"
+    }
 
     /// Current CPU architecture token (`arm64` or `x86_64`).
     public static var currentArch: String {
