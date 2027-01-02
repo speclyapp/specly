@@ -87,6 +87,10 @@ fi
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
   echo "Signing $APP_PATH (hardened runtime)"
   SIGN_ARGS=(--force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY")
+  if [[ -n "${SPECLY_PROVISION_PROFILE:-}" && -f "${SPECLY_PROVISION_PROFILE}" ]]; then
+    cp "${SPECLY_PROVISION_PROFILE}" "$APP_PATH/Contents/embedded.provisionprofile"
+    SPECLY_ENTITLEMENTS="${SPECLY_ENTITLEMENTS:-$SCRIPT_DIR/../App/Specly/Specly.entitlements}"
+  fi
   if [[ -n "${SPECLY_ENTITLEMENTS:-}" && -f "${SPECLY_ENTITLEMENTS}" ]]; then
     SIGN_ARGS+=(--entitlements "$SPECLY_ENTITLEMENTS")
   fi

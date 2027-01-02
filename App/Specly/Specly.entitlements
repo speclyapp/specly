@@ -4,6 +4,12 @@
 <dict>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<key>com.apple.application-identifier</key>
+	<string>7CD83QDQV2.dev.specly.app</string>
+	<key>com.apple.developer.team-identifier</key>
+	<string>7CD83QDQV2</string>
+	<key>com.apple.developer.icloud-container-environment</key>
+	<string>Production</string>
 	<key>com.apple.developer.icloud-container-identifiers</key>
 	<array>
 		<string>iCloud.dev.specly.app</string>
@@ -12,11 +18,9 @@
 	<array>
 		<string>CloudKit</string>
 	</array>
-	<key>aps-environment</key>
-	<string>production</string>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)dev.specly.app</string>
+		<string>7CD83QDQV2.dev.specly.app</string>
 	</array>
 </dict>
 </plist>

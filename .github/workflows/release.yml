@@ -78,6 +78,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_PROVISION_PROFILE: ${{ secrets.APPLE_PROVISION_PROFILE }}
         run: |
           APP="App/build-release/Build/Products/Release/Specly.app"
           test -s "$APP/Contents/Resources/AppIcon.icns" || { echo "ERROR: AppIcon.icns missing from Specly.app"; exit 1; }
@@ -92,7 +93,12 @@ jobs:
             security list-keychain -d user -s "$KEYCHAIN"
             security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN"
 
-            codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGN_IDENTITY" "$APP"
+            SIGN_ARGS=(--force --deep --options runtime --timestamp --sign "$APPLE_SIGN_IDENTITY")
+            if [[ -n "$APPLE_PROVISION_PROFILE" ]]; then
+              echo "$APPLE_PROVISION_PROFILE" | base64 --decode > "$APP/Contents/embedded.provisionprofile"
+              SIGN_ARGS+=(--entitlements "App/Specly/Specly.entitlements")
+            fi
+            codesign "${SIGN_ARGS[@]}" "$APP"
             codesign --verify --deep --strict "$APP"
 
             if [[ -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_PASSWORD" ]]; then
